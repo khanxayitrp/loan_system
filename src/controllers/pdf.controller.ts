@@ -545,7 +545,7 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
         // =========================================================
         const rawRefType = formData?.ref_Type || '';
         const currentRefType = String(rawRefType).toLowerCase();
-        
+
         // 🟢 เปลี่ยนมาอ่านค่าจาก Boolean ที่หน้าบ้านส่งมาโดยตรง (เพราะหน้าบ้านสะอาดแล้ว)
         // หรือถ้าหน้าบ้านส่งเป็น ref_Type มาก็ยังรองรับอยู่
         const isActualGuarantor = formData?.hasGuarantor === true || currentRefType === 'guarantor';
@@ -562,7 +562,7 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
             const strVal = String(val).trim().toLowerCase();
             if (
                 val === null || val === undefined || val === '' ||
-                strVal === 'undefined' || strVal === 'ບໍ່ມີ' || 
+                strVal === 'undefined' || strVal === 'ບໍ່ມີ' ||
                 strVal === 'ບໍ່ລະບຸ' || strVal === '0' || val === 0
             ) {
                 return null;
@@ -603,7 +603,7 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
 
         const fullCusAddressStr = fulladdress(customer?.address?.village, customer?.address?.district_id, customer?.address?.province_id) || customer?.address;
         const fullWorkAddressStr = fulladdress(workInfo?.address?.village, workInfo?.address?.district_id, workInfo?.address?.province_id) || (workInfo?.address || workInfo?.location);
-        
+
         // 🟢 ทำความสะอาดข้อมูล Address ของคนค้ำประกันก่อน
         const safeGuaAddress = cleanDirtyString(guarantor?.address?.village || guarantor?.address);
         const fullGuaAddressStr = safeGuaAddress ? (fulladdress(guarantor?.address?.village, guarantor?.address?.district_id, guarantor?.address?.province_id) || guarantor?.address) : null;
@@ -616,9 +616,21 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
         const guaAddr = parseAddress(fullGuaAddressStr);
         const guaWorkAddr = parseAddress(fullGuaWorkAddressStr);
 
+        // 🌟 1. ເພີ່ມ Helper Function ກວດສອບ Promotion ແບບດຽວກັບ Frontend
+        const checkIphone18Campaign = (productName: string, model: string = ''): boolean => {
+            const nameToTest = `${productName || ''} ${model || ''}`;
+            return /iphone\s*18/i.test(nameToTest);
+        };
+
+        // 🌟 2. ຄຳນວນຄ່າ Boolean ເພື່ອສົ່ງໃຫ້ Template
+        const isPromotion = checkIphone18Campaign(formData.product?.description, formData.product?.model);
+
         const data = {
             headerImagePath: headerDataUri,
             footerImagePath: footerDataUri,
+
+            // 🌟 3. ແນບຕົວແປ isPromotion ເຂົ້າໄປໃນ Handlebars Payload
+            isPromotion: isPromotion,
 
             contractNumber: formData.contractNumber || '___________',
             contractDay: formData.contractDate?.day || '___',
@@ -652,7 +664,7 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
             cusResStatus: mapResidenceStatus(formData.customer?.residenceStatus),
 
             workName: formData.work?.companyName || '___________',
-            workPhone: formData.work?.phone || '___________', 
+            workPhone: formData.work?.phone || '___________',
             workType: formData.work?.businessType || '___________',
             workBusinessDetail: formData.work?.businessDetail || '___________',
             workVillage: getVal(workAddr.village, '___________'),
@@ -725,7 +737,7 @@ export const generateLoanContractPDF = async (req: Request, res: Response) => {
             guaResStatus: mapResidenceStatus(cleanDirtyString(guarantor?.residenceStatus)),
 
             guaWorkName: getVal(cleanDirtyString(guarantorWork?.companyName), '___________'),
-            guaWorkPhone: getVal(cleanDirtyString(guarantorWork?.phone), '___________'), 
+            guaWorkPhone: getVal(cleanDirtyString(guarantorWork?.phone), '___________'),
             guaWorkType: getVal(cleanDirtyString(guarantorWork?.businessType), '___________'),
 
             guaWorkVillage: getVal(guaWorkAddr.village, '___________'),
@@ -1009,7 +1021,7 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         const partner = product?.partner || {};
         const workInfo = customer?.work_info?.[0] || customer?.customer_work_infos?.[0] || {};
         const receipt = receiptData || loanData?.delivery_receipts?.[0] || {};
-        
+
         // 🟢 1. ດຶງຂໍ້ມູນ Master ຈາກ loan_contracts
         const contract = loanData?.loan_contracts?.[0] || {};
 
@@ -1020,7 +1032,7 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         // 🟢 3. Smart Fallback Logic: ໃຫ້ນ້ຳໜັກ loan_guarantors ກ່ອນ, ຖ້າບໍ່ມີໃຫ້ໃຊ້ loan_contracts
         let activeGuarantor: any = {};
         const gList = loanData?.loan_guarantors || [];
-        
+
         if (gList.length > 0 && gList[0]) {
             // ມີຂໍ້ມູນໃນ loan_guarantors
             activeGuarantor = {
@@ -1091,7 +1103,7 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
 
         const fullCusAddressStr = fulladdress(customer?.address, customer?.district_id, customer?.province_id) || customer?.address;
         const fullWorkAddressStr = fulladdress(workInfo?.address || workInfo?.location, workInfo?.district_id, workInfo?.province_id) || (workInfo?.address || workInfo?.location);
-        
+
         // 🟢 ໃຊ້ຂໍ້ມູນຈາກ activeGuarantor ທີ່ຜ່ານການ Fallback ມາແລ້ວ
         const fullGuaAddressStr = fulladdress(activeGuarantor.address, activeGuarantor.district_id, activeGuarantor.province_id) || activeGuarantor.address;
         const fullGuaWorkAddressStr = fulladdress(activeGuarantor.work_location, activeGuarantor.work_district_id, activeGuarantor.work_province_id) || activeGuarantor.work_location;

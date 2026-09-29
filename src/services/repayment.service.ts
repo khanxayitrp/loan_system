@@ -27,7 +27,7 @@ class RepaymentService {
             const loan = await db.loan_applications.findByPk(applicationId, {
                 include: [
                     { model: db.customers, as: 'customer' },
-                    { model: db.products, as: 'product' } 
+                    { model: db.products, as: 'product' }
                 ],
                 transaction,
                 lock: transaction.LOCK.UPDATE
@@ -48,7 +48,7 @@ class RepaymentService {
                 const result = await this.processEarlyPayoff(applicationId, remaining_cash, remaining_discount, data, receivedBy, transaction);
                 remaining_cash = result.remaining_cash;
                 isCompleted = result.isCompleted;
-                final_schedule_id = null; 
+                final_schedule_id = null;
             } else if (data.is_overpayment) {
                 // 🚀 Overpayment Route (Unit of Work)
                 const result = await this.processOverpaymentWithReschedule(applicationId, remaining_cash, receivedBy, loan, transaction);
@@ -61,7 +61,7 @@ class RepaymentService {
                 remaining_cash = result.remaining_cash;
                 isCompleted = result.isCompleted;
                 final_schedule_id = result.actual_paid_schedule_id;
-                paymentAllocation = result.allocation; 
+                paymentAllocation = result.allocation;
             }
 
             // ==========================================
@@ -72,7 +72,7 @@ class RepaymentService {
                 const remarkObj = {
                     ...paymentAllocation,
                     note: data.remarks || (remaining_cash > 0 ? `ມີຍອດເງິນທອນ/ຈ່າຍເກີນ: ${remaining_cash}` : ''),
-                    change_amount: remaining_cash 
+                    change_amount: remaining_cash
                 };
                 finalRemarks = JSON.stringify(remarkObj);
             } else if (data.is_overpayment) {
@@ -87,14 +87,14 @@ class RepaymentService {
 
             const transactionData = {
                 application_id: applicationId,
-                schedule_id: final_schedule_id, 
+                schedule_id: final_schedule_id,
                 amount_paid: data.amount_paid,
                 transaction_type: data.is_early_payoff ? 'closing' : 'installment',
                 payment_channel: channel,
                 payment_method: data.reference_number || 'Cash',
                 paid_at: data.payment_date ? new Date(data.payment_date) : new Date(),
                 recorded_by: receivedBy,
-                remarks: finalRemarks 
+                remarks: finalRemarks
             };
 
             const newReceipt = await repaymentRepo.createReceipt(transactionData, transaction);
@@ -102,7 +102,7 @@ class RepaymentService {
 
             // 5. Commit
             await transaction.commit();
-            
+
             // 🌟 6. Cache Invalidation (Strict Standard)
             await redisService.del(`cache:repayment_schedule:${applicationId}`);
 
@@ -207,9 +207,9 @@ class RepaymentService {
         });
 
         let remaining_cash = amount_paid;
-        const firstUnpaid = unpaidSchedules[0]; 
-        
-        const requiredForFirst = (Number(firstUnpaid.principal_amount) + Number(firstUnpaid.interest_amount) + Number(firstUnpaid.penalty || 0)) 
+        const firstUnpaid = unpaidSchedules[0];
+
+        const requiredForFirst = (Number(firstUnpaid.principal_amount) + Number(firstUnpaid.interest_amount) + Number(firstUnpaid.penalty || 0))
             - (Number(firstUnpaid.paid_principal || 0) + Number(firstUnpaid.paid_interest || 0) + Number(firstUnpaid.paid_penalty || 0));
 
         if (remaining_cash < requiredForFirst) {
@@ -217,21 +217,21 @@ class RepaymentService {
         }
 
         remaining_cash -= requiredForFirst;
-        
-        const remainingTerm = unpaidSchedules.length - 1; 
+
+        const remainingTerm = unpaidSchedules.length - 1;
         if (remainingTerm === 0) {
-             await repaymentRepo.updateRepayment(firstUnpaid.id, {
-                 paid_principal: Number(firstUnpaid.principal_amount),
-                 paid_interest: Number(firstUnpaid.interest_amount),
-                 paid_penalty: Number(firstUnpaid.penalty || 0),
-                 payment_status: 'paid', paid_at: new Date()
-             }, transaction);
-             await repaymentRepo.updateLoanStatus(applicationId, 'completed', transaction);
-             return { remaining_cash, isCompleted: true, actual_paid_schedule_id: firstUnpaid.id };
+            await repaymentRepo.updateRepayment(firstUnpaid.id, {
+                paid_principal: Number(firstUnpaid.principal_amount),
+                paid_interest: Number(firstUnpaid.interest_amount),
+                paid_penalty: Number(firstUnpaid.penalty || 0),
+                payment_status: 'paid', paid_at: new Date()
+            }, transaction);
+            await repaymentRepo.updateLoanStatus(applicationId, 'completed', transaction);
+            return { remaining_cash, isCompleted: true, actual_paid_schedule_id: firstUnpaid.id };
         }
 
         let oldRemainingPrincipal = 0;
-        for (let i = 1; i < unpaidSchedules.length; i++) { 
+        for (let i = 1; i < unpaidSchedules.length; i++) {
             oldRemainingPrincipal += (Number(unpaidSchedules[i].principal_amount) - Number(unpaidSchedules[i].paid_principal || 0));
         }
 
@@ -248,13 +248,13 @@ class RepaymentService {
         if (originalTotalPrincipal > 0) {
             actualMonthlyInterestRate = originalMonthlyInterest / originalTotalPrincipal;
         } else {
-            const rawInterest = Number(loan.interest_rate_at_apply) || 1.5; 
+            const rawInterest = Number(loan.interest_rate_at_apply) || 1.5;
             actualMonthlyInterestRate = rawInterest >= 1 ? rawInterest / 100 : rawInterest;
         }
 
         // 🌟 แก้ไข: ใช้วันที่ของงวดล่าสุดเป็นฐานในการคำนวณงวดถัดไป ป้องกันงวดชนกัน
-        const paymentDay = new Date(unpaidSchedules[1].due_date).getDate(); 
-        const baseDate = new Date(firstUnpaid.due_date); 
+        const paymentDay = new Date(unpaidSchedules[1].due_date).getDate();
+        const baseDate = new Date(firstUnpaid.due_date);
         const newScheduleRows = AmortizationBuilder.generate(newRemainingPrincipal, remainingTerm, actualMonthlyInterestRate, baseDate, paymentDay);
 
         const totalHistoricalPrincipal = historicalRepayments.reduce((sum, r) => sum + Number(r.principal_amount), 0);
@@ -328,7 +328,7 @@ class RepaymentService {
         const futureRecordsToInsert = newScheduleRows.map((row: any) => ({
             application_id: applicationId,
             schedule_id: newRepaymentSchedule.id,
-            installment_no: lastPaidInstallmentNo + row.installment_number, 
+            installment_no: lastPaidInstallmentNo + row.installment_number,
             due_date: row.due_date,
             principal_amount: Number(row.principal),
             interest_amount: Number(row.interest),
@@ -340,21 +340,20 @@ class RepaymentService {
         }));
 
         await db.repayments.bulkCreate([
-            ...historicalRecordsToInsert, 
-            freshlyPaidRecordToInsert, 
+            ...historicalRecordsToInsert,
+            freshlyPaidRecordToInsert,
             ...futureRecordsToInsert
         ], { transaction });
-        
+
         logger.info(`App ${applicationId} OVERPAYMENT processed. Version ${currentSchedule.version} superseded by ${nextVersion}.`);
 
         return { remaining_cash: 0, isCompleted: false, actual_paid_schedule_id: firstUnpaid.id };
     }
 
     // ==========================================
-    // 🔴 ປະມວນຜົນ ປິດບັນຊີກ່ອນກຳນົດ
+    // 🔴 ປະມວນຜົນ ປິດບັນຊີກ່ອນກຳນົດ (รับยอดเงินค่าปรับและจำนวนเดือนดอกเบี้ยจากหน้าบ้าน)
     // ==========================================
     private async processEarlyPayoff(applicationId: number, remaining_cash: number, remaining_discount: number, data: any, receivedBy: number, transaction: any) {
-        // 🌟 แก้ไข: ดึงตารางปัจจุบันก่อน เพื่อป้องกันคิวรีรั่วไหลไปดึงข้อมูลจากตารางเก่า
         const currentSchedule = await db.repayment_schedules.findOne({
             where: { application_id: applicationId, status: 'approved' },
             lock: transaction.LOCK.UPDATE,
@@ -363,9 +362,9 @@ class RepaymentService {
         if (!currentSchedule) throw new BadRequestError('ບໍ່ພົບຕາຕະລາງທີ່ອະນຸມັດແລ້ວ');
 
         const unpaidSchedules = await db.repayments.findAll({
-            where: { 
-                schedule_id: currentSchedule.id, // 🌟 ใช้ schedule_id แทน
-                payment_status: { [Op.in]: ['unpaid', 'overdue', 'partial'] } 
+            where: {
+                schedule_id: currentSchedule.id,
+                payment_status: { [Op.in]: ['unpaid', 'overdue', 'partial'] }
             },
             order: [['installment_no', 'ASC']],
             lock: transaction.LOCK.UPDATE,
@@ -374,37 +373,86 @@ class RepaymentService {
 
         if (unpaidSchedules.length === 0) throw new BadRequestError('ບໍ່ມີຍອດຄົງຄ້າງສຳລັບການປິດບັນຊີ');
 
-        let interestMonthsToCharge = data.payoff_interest_months !== undefined && data.payoff_interest_months !== null ? Number(data.payoff_interest_months) : (unpaidSchedules.length > 6 ? 5 : unpaidSchedules.length);
-        let [totalExpectedPrincipal, totalExpectedInterest, totalExpectedPenalty] = [0, 0, 0];
+        // 🌟 1. ค้นหายอดเงินต้นคงเหลือและค่าปรับค้างชำระเดิม
+        let remainingPrincipal = 0;
+        let existingOverduePenalty = 0;
 
         for (let i = 0; i < unpaidSchedules.length; i++) {
             const sch = unpaidSchedules[i];
-            totalExpectedPrincipal += Number(sch.principal_amount) - Number(sch.paid_principal || 0);
-            totalExpectedPenalty += Number(sch.penalty || 0) - Number(sch.paid_penalty || 0);
-            if (i < interestMonthsToCharge) totalExpectedInterest += Number(sch.interest_amount) - Number(sch.paid_interest || 0);
+            remainingPrincipal += Number(sch.principal_amount) - Number(sch.paid_principal || 0);
+            existingOverduePenalty += Number(sch.penalty || 0) - Number(sch.paid_penalty || 0);
+        }
+
+        // 🌟 2. รับค่าที่คำนวณมาแล้วจากหน้าบ้าน (Best Practice)
+        // รับจำนวนเดือนที่ต้องคิดดอกเบี้ย
+        let interestMonthsToCharge = data.payoff_interest_months !== undefined && data.payoff_interest_months !== null ? Number(data.payoff_interest_months) : 1;
+
+        // 🔥 รับ "ยอดเงินค่าปรับสุทธิ" จากหน้าบ้านโดยตรง
+        let earlyPayoffPenaltyAmount = data.payoff_penalty_amount !== undefined && data.payoff_penalty_amount !== null ? Number(data.payoff_penalty_amount) : 0;
+
+        let [totalExpectedPrincipal, totalExpectedInterest, totalExpectedPenalty] = [0, 0, 0];
+        let [totalPaidPrincipal, totalPaidInterest, totalPaidPenalty] = [0, 0, 0];
+
+        totalExpectedPrincipal = remainingPrincipal;
+        totalExpectedPenalty = existingOverduePenalty + earlyPayoffPenaltyAmount;
+
+        // 🌟 3. คำนวณดอกเบี้ยล่วงหน้าตามจำนวนเดือนที่หน้าบ้านส่งมา
+        for (let i = 0; i < unpaidSchedules.length; i++) {
+            if (i < interestMonthsToCharge) {
+                const sch = unpaidSchedules[i];
+                totalExpectedInterest += Number(sch.interest_amount) - Number(sch.paid_interest || 0);
+            }
         }
 
         const totalRequired = Math.max(0, (totalExpectedPrincipal + totalExpectedInterest + totalExpectedPenalty) - remaining_discount);
 
-        if (remaining_cash < (totalRequired - 1)) throw new BadRequestError(`ຍອດເງິນບໍ່ພຽງພໍສຳລັບປິດບັນຊີ. ຕ້ອງຈ່າຍ: ${totalRequired} ກີບ (ຮັບມາ: ${remaining_cash} ກີບ)`);
+        if (remaining_cash < (totalRequired - 1)) {
+            throw new BadRequestError(`ຍອດເງິນບໍ່ພຽງພໍສຳລັບປິດບັນຊີ. ຕ້ອງຈ່າຍ: ${totalRequired} ກີບ (ຮັບມາ: ${remaining_cash} ກີບ)`);
+        }
 
+        // 🌟 4. กระจายเงินเข้างวดต่างๆ และยัดค่าปรับพิเศษลงในงวดแรก
         for (let i = 0; i < unpaidSchedules.length; i++) {
             const sch = unpaidSchedules[i];
+
             let pay_principal = Number(sch.principal_amount) - Number(sch.paid_principal || 0);
-            let pay_penalty = Number(sch.penalty || 0) - Number(sch.paid_penalty || 0);
             let pay_interest = i < interestMonthsToCharge ? Number(sch.interest_amount) - Number(sch.paid_interest || 0) : 0;
+
+            let pay_penalty = Number(sch.penalty || 0) - Number(sch.paid_penalty || 0);
+            let currentTargetPenalty = Number(sch.penalty || 0);
+
+            // 🔥 นำค่าปรับพิเศษที่หน้าบ้านส่งมา บวกเข้าไปในเป้าหมายของงวดแรก
+            if (i === 0 && earlyPayoffPenaltyAmount > 0) {
+                pay_penalty += earlyPayoffPenaltyAmount;
+                currentTargetPenalty += earlyPayoffPenaltyAmount;
+
+                await sch.update({ penalty: currentTargetPenalty }, { transaction });
+            }
+
+            totalPaidPrincipal += pay_principal;
+            totalPaidPenalty += pay_penalty;
+            totalPaidInterest += pay_interest;
 
             await repaymentRepo.updateRepayment(sch.id, {
                 paid_principal: Number(sch.paid_principal || 0) + pay_principal,
                 paid_interest: Number(sch.paid_interest || 0) + pay_interest,
                 paid_penalty: Number(sch.paid_penalty || 0) + pay_penalty,
-                payment_status: 'paid', paid_at: new Date()
+                payment_status: 'paid',
+                paid_at: new Date()
             }, transaction);
         }
 
         await repaymentRepo.updateLoanStatus(applicationId, 'completed', transaction);
         remaining_cash -= totalRequired;
-        return { remaining_cash, isCompleted: true };
+
+        return {
+            remaining_cash,
+            isCompleted: true,
+            allocation: {
+                principal_paid: totalPaidPrincipal,
+                interest_paid: totalPaidInterest,
+                penalty_paid: totalPaidPenalty
+            }
+        };
     }
 
     // ==========================================
@@ -420,9 +468,9 @@ class RepaymentService {
         if (!currentSchedule) throw new BadRequestError('ບໍ່ພົບຕາຕະລາງທີ່ອະນຸມັດແລ້ວ');
 
         const unpaidSchedules = await db.repayments.findAll({
-            where: { 
+            where: {
                 schedule_id: currentSchedule.id, // 🌟 ใช้ schedule_id แทน
-                payment_status: { [Op.in]: ['unpaid', 'overdue', 'partial'] } 
+                payment_status: { [Op.in]: ['unpaid', 'overdue', 'partial'] }
             },
             order: [['installment_no', 'ASC']],
             lock: transaction.LOCK.UPDATE, transaction

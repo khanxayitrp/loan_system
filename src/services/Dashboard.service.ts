@@ -21,7 +21,11 @@ export class DashboardService {
             topProductsMonth,
             demographics,
             topCustomers,
-            monthlyComparison
+            monthlyComparison,
+            financialMetrics,
+            approvalFunnel,
+            portfolioHealth,
+
         ] = await Promise.all([
             // Metric 1: จำนวนร้านค้าทั้งหมด
             db.partners.count({ where: { is_active: 1 } }),
@@ -47,7 +51,11 @@ export class DashboardService {
             // Table: ลูกค้ายอดเยี่ยม (อนุมัติแล้วมูลค่าสูงสุด)
             this.getTopCustomers(),
 
-            this.getMonthlyLoanComparison() // Chart 4: เปรียบเทียบยอดสินเชื่อรายเดือน (6 เดือนล่าสุด)
+            this.getMonthlyLoanComparison(), // Chart 4: เปรียบเทียบยอดสินเชื่อรายเดือน (6 เดือนล่าสุด)
+
+            this.getFinancialMetrics(),
+            this.getApprovalFunnel(),
+            this.getPortfolioHealth(),
         ]);
 
         return {
@@ -59,6 +67,9 @@ export class DashboardService {
                 pendingRequests: loanMetrics.pending,
                 completedLoans: loanMetrics.completed
             },
+            financials: financialMetrics,
+            approvalFunnel,
+            portfolioHealth,
             charts: {
                 topProductsOverall,
                 topProductsMonth,
@@ -67,6 +78,130 @@ export class DashboardService {
             topCustomers,
             monthlyComparison
         };
+    }
+
+    // 🌟 1. Query ສຳລັບ Approval Funnel
+    private async getApprovalFunnel() {
+        try {
+            // ລຶບ WHERE status != 'cancelled' ອອກ ເພື່ອໃຫ້ນັບທຸກໃບຄຳຂໍທີ່ເຂົ້າມາໃນລະບົບ
+            // ເຊິ່ງຈະເຮັດໃຫ້ total_applied ເທົ່າກັບ totalRequests ໃນ metrics
+            const query = `
+                SELECT 
+                    COUNT(id) as total_applied,
+                    SUM(CASE WHEN status IN ('verifying', 'verified', 'approved', 'disbursed', 'completed', 'closed_early') THEN 1 ELSE 0 END) as pre_approved,
+                    SUM(CASE WHEN status IN ('approved', 'disbursed', 'completed', 'closed_early') THEN 1 ELSE 0 END) as approved,
+                    SUM(CASE WHEN status IN ('disbursed', 'completed', 'closed_early') THEN 1 ELSE 0 END) as disbursed
+                FROM loan_applications
+            `;
+            const result: any = await db.sequelize.query(query, { type: QueryTypes.SELECT });
+
+            return {
+                totalApplied: Number(result[0]?.total_applied || 0),
+                preApproved: Number(result[0]?.pre_approved || 0),
+                approved: Number(result[0]?.approved || 0),
+                disbursed: Number(result[0]?.disbursed || 0)
+            };
+        } catch (error: any) {
+            console.error("Funnel Query Error:", error.message);
+            return { totalApplied: 0, preApproved: 0, approved: 0, disbursed: 0 };
+        }
+    }
+
+    // 🌟 2. Query ສຳລັບ Portfolio Health (Aging Report) - Best Practice ດ້ວຍ 3-Tier Join
+    private async getPortfolioHealth() {
+        try {
+            const query = `
+                SELECT 
+                    SUM(CASE WHEN max_dpd = 0 THEN 1 ELSE 0 END) as current_count,
+                    SUM(CASE WHEN max_dpd BETWEEN 1 AND 30 THEN 1 ELSE 0 END) as overdue_1_30,
+                    SUM(CASE WHEN max_dpd BETWEEN 31 AND 90 THEN 1 ELSE 0 END) as overdue_31_90,
+                    SUM(CASE WHEN max_dpd > 90 THEN 1 ELSE 0 END) as npl_count
+                FROM (
+                    SELECT 
+                        la.id,
+                        -- ຊອກຫາງວດທີ່ຄ້າງດົນທີ່ສຸດ (Max DPD) ຂອງແຕ່ລະສັນຍາ
+                        COALESCE(MAX(
+                            CASE 
+                                -- ເງື່ອນໄຂ: ເລີຍວັນ due_date ແລະ ຍັງຈ່າຍບໍ່ສຳເລັດ
+                                WHEN r.due_date < CURDATE() AND r.payment_status IN ('unpaid', 'partial', 'overdue') 
+                                THEN DATEDIFF(CURDATE(), r.due_date) 
+                                ELSE 0 
+                            END
+                        ), 0) as max_dpd
+                    FROM loan_applications la
+                    -- 🌟 ບັງຄັບ JOIN ສະເພາະຕາຕະລາງຜ່ອນທີ່ອະນຸມັດແລ້ວ (approved)
+                    INNER JOIN repayment_schedules rs ON la.id = rs.application_id AND rs.status = 'approved'
+                    -- 🌟 JOIN ໄປຫາງວດຊຳລະຂອງຕາຕະລາງນັ້ນ
+                    LEFT JOIN repayments r ON rs.id = r.schedule_id 
+                    -- 🌟 ເອົາສະເພາະໃບຄຳຂໍທີ່ປ່ອຍເງິນແລ້ວ ແລະ ຍັງມີໜີ້ຢູ່
+                    WHERE la.status IN ('disbursed')
+                    GROUP BY la.id
+                ) as aging_data;
+            `;
+
+            const result: any = await db.sequelize.query(query, { type: QueryTypes.SELECT });
+
+            return {
+                current: Number(result[0]?.current_count || 0),
+                overdue1to30: Number(result[0]?.overdue_1_30 || 0),
+                overdue31to90: Number(result[0]?.overdue_31_90 || 0),
+                npl: Number(result[0]?.npl_count || 0)
+            };
+        } catch (error: any) {
+            console.error("Portfolio Health Query Error:", error.message);
+            return { current: 0, overdue1to30: 0, overdue31to90: 0, npl: 0 };
+        }
+    }
+
+    // 🌟 2. ເພີ່ມ Helper Method ສຳລັບການຄິດໄລ່ຍອດການເງິນ (Raw SQL)
+    private async getFinancialMetrics() {
+        try {
+            const queryDisbursed = `
+                SELECT SUM(total_amount - down_payment) as total_disbursed 
+                FROM loan_applications 
+                WHERE status IN ('disbursed', 'completed', 'closed_early')
+            `;
+
+            // 🌟 1. ປ່ຽນເປັນ amount_paid ຕາມ Schema ຈິງ
+            // 🌟 2. ລຶບ WHERE status = 'success' ອອກ ເພາະຕາຕະລາງນີ້ບໍ່ມີຖັນ status
+            const queryRepayment = `
+                SELECT SUM(amount_paid) as total_repayment 
+                FROM payment_transactions 
+            `;
+
+            const queryOverdue = `
+                SELECT SUM(total_amount - down_payment) as total_npl 
+                FROM loan_applications 
+                WHERE status = 'overdue'
+            `;
+
+            const [disbursedResult, repaymentResult, overdueResult] = await Promise.all([
+                db.sequelize.query(queryDisbursed, { type: QueryTypes.SELECT })
+                    .catch((err) => { console.error("Query Disbursed Error:", err.message); return [{ total_disbursed: 0 }]; }),
+
+                db.sequelize.query(queryRepayment, { type: QueryTypes.SELECT })
+                    .catch((err) => { console.error("Query Repayment Error:", err.message); return [{ total_repayment: 0 }]; }),
+
+                db.sequelize.query(queryOverdue, { type: QueryTypes.SELECT })
+                    .catch((err) => { console.error("Query Overdue Error:", err.message); return [{ total_npl: 0 }]; })
+            ]);
+
+            const totalDisbursed = Number((disbursedResult[0] as any)?.total_disbursed || 0);
+            const totalRepayment = Number((repaymentResult[0] as any)?.total_repayment || 0);
+            const totalOverdue = Number((overdueResult[0] as any)?.total_npl || 0);
+            const totalOutstanding = totalDisbursed - totalRepayment;
+
+            return {
+                totalDisbursed,
+                totalRepayment,
+                totalOutstanding,
+                totalOverdue,
+                nplRatio: totalOutstanding > 0 ? ((totalOverdue / totalOutstanding) * 100).toFixed(2) : 0
+            };
+        } catch (error) {
+            console.error("Financial Metrics Critical Error:", error);
+            return { totalDisbursed: 0, totalRepayment: 0, totalOutstanding: 0, totalOverdue: 0, nplRatio: 0 };
+        }
     }
     /**
    * ดึงข้อมูลสรุปสำหรับ Partner Dashboard (จำกัดข้อมูลเฉพาะร้านค้านั้นๆ)
