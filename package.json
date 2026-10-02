@@ -18,7 +18,8 @@
     "test:otp:status": "ts-node src/test-otp.ts status",
     "test:otp:invalid": "ts-node src/test-otp.ts invalid",
     "test:otp:stats": "ts-node src/test-otp.ts stats",
-    "test:otp:all": "ts-node src/test-otp.ts all"
+    "test:otp:all": "ts-node src/test-otp.ts all",
+    "test:cib": "tsx src/test-customer-cib.ts"
   },
   "keywords": [
     "otp",

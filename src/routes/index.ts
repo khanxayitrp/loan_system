@@ -29,6 +29,8 @@ import reportRouter from './report.routes'
 import publicRouter from './public.routes';
 import purposeRouter from './credit-purpose.routes';
 import membershipRouter from './membership-origination.routes';
+import promotionRouter from './promotion.routes';
+import customerCibRouter from './customer-cib.routes';
 
 const router = express.Router();
 
@@ -92,5 +94,9 @@ router.use('/public', publicRouter); // 🌐 Public Verification Routes (ไม�
 router.use('/membership-purposes', purposeRouter); // 🏦 Credit Purpose Routes
 
 router.use('/membership', membershipRouter); // 🏦 Membership Origination Routes
+
+router.use('/promotions', promotionRouter); // 🏦 Promotion Routes
+ 
+router.use('/customers', customerCibRouter); // 🏦 Customer-Centric CIB Routes
 
 export default router;

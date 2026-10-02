@@ -7,6 +7,7 @@ import fileUploadService from './fileUpload.service';
 import redisService from './redis.service';
 import { Transaction } from 'sequelize';
 import { logAudit } from '../utils/auditLogger';
+import customerCibService from './customer-cib.service';
 
 const CIB_SEVERITY = {
     'no_delay': 1,
@@ -263,7 +264,7 @@ class CheckListService {
 
             const performedBy = data.checked_by || data.checkedBy || data.user_id || 1;
 
-            await db.loan_applications.findByPk(loan_id, { transaction: t, lock: t.LOCK.UPDATE });
+            const loanApp = await db.loan_applications.findByPk(loan_id, { transaction: t, lock: t.LOCK.UPDATE });
 
             let cibDetails = Array.isArray(data.cib_details) ? data.cib_details : (Array.isArray(data.cibDetails) ? data.cibDetails : []);
             const processedDetails = [];
@@ -360,6 +361,28 @@ class CheckListService {
 
             const logRemark = existingMain ? `ແກ້ໄຂຂໍ້ມູນການກວດສອບ CIB (ອັບເດດເປັນ ${processedDetails.length} ລາຍການ)` : `ສ້າງຂໍ້ມູນການກວດສອບ CIB (ບັນທຶກ ${processedDetails.length} ລາຍການ)`;
             await db.loan_approval_logs.create({ application_id: loan_id, action: 'verified_cib', remarks: logRemark, performed_by: performedBy }, { transaction: t });
+
+            // 🌟 Sync to Centralized Customer CIB Layer (customer_cib_profiles & customer_cib_debts)
+            if (loanApp && loanApp.customer_id) {
+                try {
+                    await customerCibService.saveOrUpdateCustomerCib({
+                        customerId: loanApp.customer_id,
+                        checkedBy: performedBy,
+                        reportFileUrl: cibMainPayload.cib_report_file,
+                        cibStatus: worstStatus as any,
+                        debts: processedDetails.map((d: any) => ({
+                            institution_name: d.institution_name,
+                            account_type: d.account_type,
+                            history_status: d.history_status,
+                            approved_amount: Number(d.approved_amount) || 0,
+                            outstanding_balance: Number(d.outstanding_balance) || 0
+                        })),
+                        forceNewSnapshot: false // updates existing customer profile instead of creating duplicates!
+                    }, t);
+                } catch (cibErr) {
+                    logger.warn(`Failed to sync CIB to customer ${loanApp.customer_id}:`, cibErr);
+                }
+            }
 
             await t.commit();
             return { success: true, message: 'CIB verification saved successfully', data: { ...cibMain.toJSON(), cib_details: processedDetails } };
