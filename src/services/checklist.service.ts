@@ -629,7 +629,40 @@ class CheckListService {
         try {
             const mainData = await db.loan_cib_checks.findOne({ where: { application_id: loan_id }, raw: true });
             const historyDetails = await db.loan_cib_history_details.findAll({ where: { application_id: loan_id }, raw: true });
-            return { success: true, message: 'CIB check retrieved successfully', data: { ...mainData, cib_details: historyDetails } };
+
+            if (mainData) {
+                return { success: true, message: 'CIB check retrieved successfully', data: { ...mainData, cib_details: historyDetails } };
+            }
+
+            // 🌟 Fallback to Centralized Customer CIB Profile if this loan hasn't been checked yet
+            const loanApp = await db.loan_applications.findByPk(loan_id, { attributes: ['customer_id'] });
+            if (loanApp && loanApp.customer_id) {
+                const customerCib = await customerCibService.getActiveProfile(loanApp.customer_id) || await customerCibService.getLatestProfile(loanApp.customer_id);
+                if (customerCib) {
+                    const fallbackData = {
+                        id: null,
+                        application_id: loan_id,
+                        cib_status: customerCib.summary.worstStatus,
+                        cib_report_file: customerCib.profile.report_file_url || '',
+                        is_existing_customer: 1,
+                        checked_by: customerCib.profile.checked_by,
+                        checked_at: customerCib.profile.checked_at,
+                        is_reused_from_customer_profile: true,
+                        cib_details: customerCib.debts.map(d => ({
+                            id: d.id,
+                            application_id: loan_id,
+                            institution_name: d.institution_name,
+                            account_type: d.account_type,
+                            history_status: d.history_status,
+                            approved_amount: d.approved_amount,
+                            outstanding_balance: d.outstanding_balance
+                        }))
+                    };
+                    return { success: true, message: 'CIB check retrieved from customer profile', data: fallbackData };
+                }
+            }
+
+            return { success: true, message: 'CIB check retrieved successfully', data: null };
         } catch (error: any) { return { success: false, message: 'Error retrieving CIB Check', data: null }; }
     }
 
@@ -660,11 +693,37 @@ class CheckListService {
             const call_verifications = await db.loan_call_verifications.findAll({ where: { application_id: loan_id }, raw: true }) || [];
             const mainData = await db.loan_cib_checks.findOne({ where: { application_id: loan_id }, raw: true });
             const historyDetails = await db.loan_cib_history_details.findAll({ where: { application_id: loan_id }, raw: true });
-            const cib_check = mainData ? { ...mainData, cib_details: historyDetails || [] } : null;
+            let cib_check: any = mainData ? { ...mainData, cib_details: historyDetails || [] } : null;
             const field_visits = await db.loan_field_visits.findAll({ where: { application_id: loan_id }, raw: true }) || [];
 
             const loanApp = await db.loan_applications.findByPk(loan_id, { attributes: ['customer_id', 'monthly_pay'] });
             if (loanApp) {
+                // 🌟 Fallback to customer CIB profile if this loan application hasn't had CIB saved yet
+                if (!cib_check && loanApp.customer_id) {
+                    const customerCib = await customerCibService.getActiveProfile(loanApp.customer_id) || await customerCibService.getLatestProfile(loanApp.customer_id);
+                    if (customerCib) {
+                        cib_check = {
+                            id: null,
+                            application_id: loan_id,
+                            cib_status: customerCib.summary.worstStatus,
+                            cib_report_file: customerCib.profile.report_file_url || '',
+                            is_existing_customer: 1,
+                            checked_by: customerCib.profile.checked_by,
+                            checked_at: customerCib.profile.checked_at,
+                            is_reused_from_customer_profile: true,
+                            cib_details: customerCib.debts.map(d => ({
+                                id: d.id,
+                                application_id: loan_id,
+                                institution_name: d.institution_name,
+                                account_type: d.account_type,
+                                history_status: d.history_status,
+                                approved_amount: d.approved_amount,
+                                outstanding_balance: d.outstanding_balance
+                            }))
+                        };
+                    }
+                }
+
                 const internal_active_installments = await this.calculateTotalInternalExposure(loanApp.customer_id, loan_id);
                 if (income_assessment) {
                     income_assessment.internal_active_installments = internal_active_installments;
