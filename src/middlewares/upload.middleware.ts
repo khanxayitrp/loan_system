@@ -114,6 +114,15 @@ export const uploadOverrideEvidence = multer({
   fileFilter: createFileFilter(FILE_UPLOAD_CONFIG.OVERRIDE_EVIDENCES.allowedMimeTypes)
 });
 
+// 🌟 ส่วนที่เพิ่มใหม่: สำหรับรูปโปรโมชัน (Promotion Image)
+export const uploadPromotionImage = multer({
+  storage: memoryStorage,
+  limits: {
+    fileSize: FILE_UPLOAD_CONFIG.PROMOTION_IMAGES.maxFileSize
+  },
+  fileFilter: createFileFilter(FILE_UPLOAD_CONFIG.PROMOTION_IMAGES.allowedMimeTypes)
+});
+
 /**
  * Generic upload middleware
  */

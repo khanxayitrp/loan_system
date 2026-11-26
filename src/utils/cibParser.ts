@@ -242,7 +242,7 @@ export async function parseCIBPDF(buffer: Buffer): Promise<any> {
                 const genAI = new GoogleGenerativeAI(currentApiKey);
 
                 // ໃຊ້ Model ID ທີ່ຖືກຕ້ອງຕາມ Google AI Studio (Free Tier)
-                const model = genAI.getGenerativeModel({ model: 'gemini-3.5-flash-lite' });
+                const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
 
                 const result = await model.generateContent(prompt);
                 responseText = result.response.text();

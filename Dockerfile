@@ -1,6 +1,6 @@
 # Stage 1: Builder
 # ໝາຍເຫດ: ຖ້າ node:24-alpine ມີບັນຫາຫາ package ບໍ່ເຫັນ, ແນະນຳໃຫ້ປ່ຽນເປັນ node:22-alpine ຫຼື node:20-alpine
-FROM node:24-alpine AS builder
+FROM node:24.22.1-alpine AS builder
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production
-FROM node:24-alpine AS production
+FROM node:24.22.1-alpine AS production
 
 # ✅ [新增] ແກ້ໄຂບັນຫາ Network Timeout ໂດຍການປ່ຽນໄປໃຊ້ Mirror ທີ່ເສຖียรກວ່າ (Kernel.org)
 RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.edge.kernel.org/g' /etc/apk/repositories

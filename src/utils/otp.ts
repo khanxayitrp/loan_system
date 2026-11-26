@@ -1,19 +1,19 @@
+import { randomInt } from 'crypto';
 import { smsConfig } from '../config/sms.config';
 
 
 /**
- * Generate a random OTP code
+ * Generate a cryptographically secure random OTP code
  * @param length - Length of OTP (default from config)
  * @returns string - Generated OTP
  */
 export const generateOTP = (length: number = smsConfig.otp.length): string => {
-  const digits = '0123456789';
   let otp = '';
-  
+
   for (let i = 0; i < length; i++) {
-    otp += digits[Math.floor(Math.random() * 10)];
+    otp += randomInt(0, 10).toString();
   }
-  
+
   return otp;
 };
 
@@ -65,18 +65,7 @@ export const isValidLaoPhoneNumber = (phoneNumber: string): boolean => {
   // ✅ ตรวจสอบว่าหลังจากแปลงแล้ว เป็น 85620 (ตามด้วย 8 หลัก) หรือ 85630 (ตามด้วย 7-8 หลัก)
   const laoPhoneRegex = /^856(20\d{8}|30\d{7,8})$/;
   
-  const isValid = laoPhoneRegex.test(formatted);
-  
-  // สำหรับ debug
-  if (!isValid) {
-    console.log(`[DEBUG] Phone validation failed for SMS Gateway:`);
-    console.log(`  Input: ${phoneNumber}`);
-    console.log(`  Formatted: ${formatted}`);
-    console.log(`  Length: ${formatted.length} digits`);
-    console.log(`  Expected: 13 digits (85620 + 8 digits) or 12-13 digits for 85630`);
-  }
-  
-  return isValid;
+  return laoPhoneRegex.test(formatted);
 };
 
 /**

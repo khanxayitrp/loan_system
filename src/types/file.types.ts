@@ -36,7 +36,7 @@ export interface FileUploadConfig {
 export type DocumentType = 'id_card' | 'house_reg' | 'salary_slip' | 'face_scan' | 'other';
 
 // 🌟 2. เอาออกจาก ImageType
-export type ImageType = 'product' | 'shop_logo' | 'payment_proof' | 'signature';
+export type ImageType = 'product' | 'shop_logo' | 'payment_proof' | 'signature' | 'promotion';
 
 export const FILE_UPLOAD_CONFIG = {
   // Document uploads (ID Card, House Registration, etc.)
@@ -149,6 +149,17 @@ export const FILE_UPLOAD_CONFIG = {
       'application/pdf'
     ],
     uploadDir: 'uploads/payments'
+  },
+  // 🌟 เพิ่ม Config สำหรับ Promotion
+  PROMOTION_IMAGES: {
+    maxFileSize: 3 * 1024 * 1024, // 3MB (เพื่อความเร็วในการโหลดบน Superapp)
+    allowedMimeTypes: [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp'
+    ],
+    uploadDir: 'uploads/promotions'
   }
 } as const;
 

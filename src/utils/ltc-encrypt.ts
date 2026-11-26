@@ -1,9 +1,9 @@
 import * as crypto from 'crypto';
 import { logger } from './logger';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const ENCRYPT_JAR_PATH = './src/utils/encrypt.jar';
 const DECRYPT_JAR_PATH = './src/utils/decrypt.jar';
@@ -50,10 +50,15 @@ export async function encryptKey(data: string, privateKey: string): Promise<stri
 //   }
 // }
 try {
-    const command = `java -jar "${ENCRYPT_JAR_PATH}" "${data}" "${privateKey}"`;
-    logger.debug('Executing encrypt command:', command);
-
-    const { stdout, stderr } = await execAsync(command);
+    // execFile avoids the shell entirely, so caller-controlled values cannot be
+    // interpreted as shell syntax, and the private key is never logged.
+    logger.debug('Executing encrypt command');
+    const { stdout, stderr } = await execFileAsync('java', [
+      '-jar',
+      ENCRYPT_JAR_PATH,
+      data,
+      privateKey,
+    ]);
 
     if (stderr) {
       logger.error('Encrypt stderr:', stderr);
@@ -102,8 +107,13 @@ export async function decryptKey(encrypted: string, privateKey: string): Promise
 //   }
 // }
 try {
-    const command = `java -jar "${DECRYPT_JAR_PATH}" "${encrypted}" "${privateKey}"`;
-    const { stdout, stderr } = await execAsync(command);
+    logger.debug('Executing decrypt command');
+    const { stdout, stderr } = await execFileAsync('java', [
+      '-jar',
+      DECRYPT_JAR_PATH,
+      encrypted,
+      privateKey,
+    ]);
 
     if (stderr) {
       logger.error('Decrypt stderr:', stderr);

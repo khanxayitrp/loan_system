@@ -847,7 +847,7 @@ export const generateRepaymentSchedulePDF = async (req: Request, res: Response) 
         const footerBase64 = fs.existsSync(footerPath) ? fs.readFileSync(footerPath, 'base64') : '';
         const footerDataUri = footerBase64 ? `data:image/png;base64,${footerBase64}` : '';
 
-        const qrPath = path.resolve(__dirname, '../../public/image/qr_code.jpeg');
+        const qrPath = path.resolve(__dirname, '../../public/image/QR_IDMI.jpeg');
         let qrCodeBase64 = '';
         if (fs.existsSync(qrPath)) {
             const qrBuffer = fs.readFileSync(qrPath);
@@ -965,10 +965,10 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
     try {
         const { loanData, receiptData, receiverPhone, deliveryAddress } = req.body;
         const receiptId = receiptData?.receipts_id || loanData?.delivery_receipts?.[0]?.receipts_id;
-        console.log('check data', loanData)
+        console.log('check data', loanData);
 
         // =========================================================
-        // 🟢 1. Check Redis Cache ก่อนสร้างใหม่
+        // 🟢 1. Check Redis Cache ก่อนสร้างใหม่ (อ้างอิงหลักการ Hybrid System)
         // =========================================================
         if (receiptId) {
             const cacheKey = `cache:pdf:receipt:${receiptId}`;
@@ -994,15 +994,10 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         const logoBase64 = fs.existsSync(logoPath) ? fs.readFileSync(logoPath, 'base64') : '';
         const logoDataUri = logoBase64 ? `data:image/png;base64,${logoBase64}` : '';
 
-        // const fontPath = path.resolve(__dirname, '../assets/fonts/Phetsarath_OT.ttf');
         const fontPath = path.resolve(__dirname, '../assets/fonts/phetsarath_ot.ttf');
-        // const fontUrl = `file://${fontPath.replace(/\\/g, '/').replace(/ /g, '%20')}`;
-        // 🟢 ອ່ານໄຟລ໌ Font ເປັນ Base64 ຖ້າໄຟລ໌ມີຢູ່ຈິງ
         const fontBase64 = fs.existsSync(fontPath) ? fs.readFileSync(fontPath, 'base64') : '';
-        // 🟢 ສ້າງ Data URI ສຳລັບ Font
         const fontUrl = fontBase64 ? `data:font/ttf;charset=utf-8;base64,${fontBase64}` : '';
 
-        // 🟢 ເພີ່ມໂຄ້ດອ່ານຮູບພາບ Header ແລະ Footer ໃສ່ບ່ອນນີ້:
         const headerPath = path.resolve(__dirname, '../../public/image/latter head Insee1.png');
         const headerBase64 = fs.existsSync(headerPath) ? fs.readFileSync(headerPath, 'base64') : '';
         const headerDataUri = headerBase64 ? `data:image/png;base64,${headerBase64}` : '';
@@ -1011,9 +1006,7 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         const footerBase64 = fs.existsSync(footerPath) ? fs.readFileSync(footerPath, 'base64') : '';
         const footerDataUri = footerBase64 ? `data:image/png;base64,${footerBase64}` : '';
 
-
         let htmlContent = templateSource;
-        // htmlContent = htmlContent.replace(/{{logoPath}}/g, logoDataUri);
         htmlContent = htmlContent.replace(/{{fontPath}}/g, fontUrl);
 
         const customer = loanData?.customer || {};
@@ -1021,54 +1014,65 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         const partner = product?.partner || {};
         const workInfo = customer?.work_info?.[0] || customer?.customer_work_infos?.[0] || {};
         const receipt = receiptData || loanData?.delivery_receipts?.[0] || {};
-
-        // 🟢 1. ດຶງຂໍ້ມູນ Master ຈາກ loan_contracts
         const contract = loanData?.loan_contracts?.[0] || {};
 
-        // 🟢 2. ບັງຄັບໃຫ້ Checkbox ອ້າງອີງຈາກ loan_contracts (Master) ເທົ່ານັ້ນ
         const rawRefType = contract?.ref_Type || contract?.ref_type || '';
         const currentRefType = rawRefType.toLowerCase();
 
-        // 🟢 3. Smart Fallback Logic: ໃຫ້ນ້ຳໜັກ loan_guarantors ກ່ອນ, ຖ້າບໍ່ມີໃຫ້ໃຊ້ loan_contracts
+        // =========================================================
+        // 🟢 2. Smart Fallback Logic สำหรับผู้ค้ำประกัน (Guarantor)
+        // =========================================================
         let activeGuarantor: any = {};
         const gList = loanData?.loan_guarantors || [];
 
         if (gList.length > 0 && gList[0]) {
-            // ມີຂໍ້ມູນໃນ loan_guarantors
             activeGuarantor = {
                 name: gList[0].name,
                 phone: gList[0].phone,
                 identity_number: gList[0].identity_number,
                 date_of_birth: gList[0].date_of_birth,
-                address: gList[0].address,
-                district_id: gList[0].district_id,
-                province_id: gList[0].province_id,
+                address: gList[0].address || '',
                 relationship: gList[0].relationship,
                 work_company_name: gList[0].work_company_name,
                 work_salary: gList[0].work_salary,
-                // ຖ້າໃນອະນາຄົດມີ Field ທີ່ຢູ່ບ່ອນເຮັດວຽກຂອງຄົນຄ້ຳໃນ loan_guarantors ສາມາດເພີ່ມໃສ່ແຖວນີ້
+                work_location: gList[0].work_location || '',
+                district_id: gList[0]?.district_id,
+                province_id: gList[0]?.province_id,
+                work_district_id: gList[0]?.work_district_id, // เพิ่มบรรทัดนี้
+                work_province_id: gList[0]?.work_province_id  // เพิ่มบรรทัดนี้
             };
         } else {
-            // ບໍ່ມີຂໍ້ມູນໃນ loan_guarantors, ໃຫ້ໄປດຶງຈາກ loan_contracts ແທນ
             activeGuarantor = {
                 name: contract?.ref_name || contract?.refName,
                 phone: contract?.ref_phone || contract?.refPhone,
                 identity_number: contract?.ref_id_pass_number || contract?.refIdPassNumber,
                 date_of_birth: contract?.ref_date_of_birth || contract?.refDateOfBirth,
-                address: contract?.ref_address || contract?.refAddress,
+                address: contract?.ref_address || contract?.refAddress || '',
                 relationship: contract?.ref_relationship || contract?.refRelationship,
                 work_company_name: contract?.ref_company_name || contract?.refCompanyName,
                 work_salary: contract?.ref_income || contract?.refIncome,
-                // Location ຂອງບ່ອນເຮັດວຽກທີ່ເກັບໃນສັນຍາ
-                work_location: contract?.ref_company_location || contract?.refCompanyLocation
+                work_location: contract?.ref_company_location || contract?.refCompanyLocation || '',
+                district_id: contract?.ref_district_id,
+                province_id: contract?.ref_province_id,
+                work_district_id: contract?.ref_work_district_id, // เพิ่มบรรทัดนี้ (ตรวจสอบชื่อ key จาก db)
+                work_province_id: contract?.ref_work_province_id  // เพิ่มบรรทัดนี้ (ตรวจสอบชื่อ key จาก db)
             };
         }
 
         const today = new Date();
 
         // =========================================================
-        // 🟢 ปรับ getVal ให้กำจัดข้อความว่า 'undefined'
+        // 🟢 3. Helper Functions (Robust Parsing & Master Data)
         // =========================================================
+        const LAO_PROVINCES: Record<string, string> = {
+            '01': 'ນະຄອນຫຼວງວຽງຈັນ', '02': 'ຜົ້ງສາລີ', '03': 'ຫຼວງນ້ຳທາ',
+            '04': 'ອຸດົມໄຊ', '05': 'ບໍ່ແກ້ວ', '06': 'ຫຼວງພະບາງ',
+            '07': 'ຫົວພັນ', '08': 'ໄຊຍະບູລີ', '09': 'ຊຽງຂວາງ',
+            '10': 'ວຽງຈັນ', '11': 'ບໍລິຄຳໄຊ', '12': 'ຄຳມ່ວນ',
+            '13': 'ສະຫວັນນະເຂດ', '14': 'ສາລະວັນ', '15': 'ເຊກອງ',
+            '16': 'ຈຳປາສັກ', '17': 'ອັດຕະປື', '18': 'ໄຊສົມບູນ'
+        };
+
         const getVal = (val: any, defaultStr = '________________') => {
             if (val === null || val === undefined || val === '' || String(val).trim().toLowerCase() === 'undefined') {
                 return defaultStr;
@@ -1076,9 +1080,6 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
             return val;
         };
 
-        // =========================================================
-        // 🟢 ปรับ parseAddress ให้ล้างคำว่า 'undefined' ออกจากข้อมูล
-        // =========================================================
         const parseAddress = (addressStr: string | null | undefined) => {
             const defAddr = { village: '', district: '', province: '' };
             if (!addressStr || String(addressStr).trim().toLowerCase() === 'undefined') return defAddr;
@@ -1091,7 +1092,11 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
 
             if (addressStr.includes(',')) {
                 const parts = addressStr.split(',').map(clean);
-                return { village: parts[0] || '', district: parts[1] || '', province: parts[2] || '' };
+                return {
+                    village: parts[0] || '',
+                    district: parts[1] || '',
+                    province: parts[2] || ''
+                };
             } else {
                 const parts = addressStr.split(' ').map(clean).filter(Boolean);
                 if (parts.length >= 3) {
@@ -1101,17 +1106,44 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
             }
         };
 
-        const fullCusAddressStr = fulladdress(customer?.address, customer?.district_id, customer?.province_id) || customer?.address;
-        const fullWorkAddressStr = fulladdress(workInfo?.address || workInfo?.location, workInfo?.district_id, workInfo?.province_id) || (workInfo?.address || workInfo?.location);
+        const getSafeFullAddress = (rawAddress: string, districtId?: any, provinceId?: any) => {
+            if (districtId && provinceId) {
+                try {
+                    const mapped = fulladdress(rawAddress, districtId, provinceId);
+                    if (mapped) return mapped;
+                } catch (error) {
+                    console.warn('⚠️ fulladdress lookup failed, falling back to raw string.');
+                }
+            }
+            return rawAddress;
+        };
 
-        // 🟢 ໃຊ້ຂໍ້ມູນຈາກ activeGuarantor ທີ່ຜ່ານການ Fallback ມາແລ້ວ
-        const fullGuaAddressStr = fulladdress(activeGuarantor.address, activeGuarantor.district_id, activeGuarantor.province_id) || activeGuarantor.address;
-        const fullGuaWorkAddressStr = fulladdress(activeGuarantor.work_location, activeGuarantor.work_district_id, activeGuarantor.work_province_id) || activeGuarantor.work_location;
+        const fullCusAddressStr = getSafeFullAddress(customer?.address, customer?.district_id, customer?.province_id);
+        const fullWorkAddressStr = getSafeFullAddress(workInfo?.address || workInfo?.location, workInfo?.district_id, workInfo?.province_id);
+        const fullGuaAddressStr = getSafeFullAddress(activeGuarantor.address, activeGuarantor.district_id, activeGuarantor.province_id);
+        const fullGuaWorkAddressStr = getSafeFullAddress(activeGuarantor.work_location, activeGuarantor.work_district_id, activeGuarantor.work_province_id);
 
         const cusAddr = parseAddress(fullCusAddressStr);
         const workAddr = parseAddress(fullWorkAddressStr);
         const guaAddr = parseAddress(fullGuaAddressStr);
         const guaWorkAddr = parseAddress(fullGuaWorkAddressStr);
+
+        // =========================================================
+        // 🚨 BEST PRACTICE OVERRIDE: ใช้ Master Data อ้างอิงความถูกต้อง
+        // =========================================================
+        if (customer?.province_id && LAO_PROVINCES[customer.province_id]) {
+            cusAddr.province = LAO_PROVINCES[customer.province_id];
+        }
+        if (workInfo?.province_id && LAO_PROVINCES[workInfo.province_id]) {
+            workAddr.province = LAO_PROVINCES[workInfo.province_id];
+        }
+        if (activeGuarantor.province_id && LAO_PROVINCES[activeGuarantor.province_id]) {
+            guaAddr.province = LAO_PROVINCES[activeGuarantor.province_id];
+        }
+        if (activeGuarantor.work_province_id && LAO_PROVINCES[activeGuarantor.work_province_id]) {
+            guaWorkAddr.province = LAO_PROVINCES[activeGuarantor.work_province_id];
+        }
+        // =========================================================
 
         const price = Number(loanData?.total_amount || product.price || 0);
         const downPayment = Number(loanData?.down_payment || 0);
@@ -1139,6 +1171,9 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         const isMoto = typeName.includes('ລົດ') || typeName.toLowerCase().includes('motor') || typeId === 2;
         const isGen = !isGold && !isMoto;
 
+        // =========================================================
+        // 🟢 4. Map Data to Template
+        // =========================================================
         const data = {
             headerImagePath: headerDataUri,
             footerImagePath: footerDataUri,
@@ -1187,11 +1222,9 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
             shopName: getVal(partner.shop_name),
             shopBranch: getVal(partner.branch || 'ສຳນັກງານໃຫຍ່'),
 
-            // 🟢 ໃຊ້ Master ຈາກ loan_contracts
             hasGuarantor: currentRefType === 'guarantor' ? '✔' : '',
             hasReference: currentRefType === 'reference' ? '✔' : '',
 
-            // 🟢 ໃຊ້ຂໍ້ມູນທີ່ລວມຮ່າງແລ້ວ (activeGuarantor) ເຮັດໃຫ້ໂຄ້ດສະອາດຂຶ້ນ
             guaName: getVal(activeGuarantor.name),
             guaDob: getVal(formatDate(activeGuarantor.date_of_birth)),
             guaPhone: getVal(activeGuarantor.phone),
@@ -1221,7 +1254,6 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
                 '--font-render-hinting=none', '--disable-web-security',
                 '--allow-file-access-from-files', '--allow-file-access',
                 '--lang=lo-LA,en-US'
-
             ]
         });
 
@@ -1229,7 +1261,6 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         await page.setViewport({ width: 1200, height: 800 });
 
         try {
-            // await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
             await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 30000 });
             await page.evaluateHandle('document.fonts.ready');
         } catch (e: any) {
@@ -1251,7 +1282,7 @@ export const generateDeliveryReceiptPDF = async (req: Request, res: Response) =>
         console.log('✅ Delivery Receipt PDF generated successfully');
 
         // =========================================================
-        // 🟢 2. Save to Redis (ตั้งเวลา 15 นาที)
+        // 🟢 5. Save to Redis (ตั้งเวลา 15 นาที)
         // =========================================================
         if (receiptId) {
             const cacheKey = `cache:pdf:receipt:${receiptId}`;

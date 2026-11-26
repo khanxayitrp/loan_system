@@ -35,9 +35,9 @@ const authenticateJWT = (req: Request, res: Response, next: NextFunction) => {
 class App {
     public app: express.Application;
     private corsOptions: cors.CorsOptions = {
-        origin: ["http://localhost:5173","http://127.0.0.1:5173", "http://localhost:3000", "http://localhost:8000", 'http://192.168.101.118:5173', "https://loan.inseemicrofinances.com"], // Replace with your allowed origins
+        origin: ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://localhost:8000", 'http://192.168.101.118:5173', "https://loan.inseemicrofinances.com"], // Replace with your allowed origins
         methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "x-refresh-token","Accept", "Origin", "X-Requested-With"],
+        allowedHeaders: ["Content-Type", "Authorization", "x-refresh-token", "Accept", "Origin", "X-Requested-With"],
         credentials: true,
         optionsSuccessStatus: 204
     };
@@ -55,7 +55,7 @@ class App {
                     description: 'Development server',
                 },
                 {
-                    url: 'http://192.168.101.39:15520/api', // 🟢 เพิ่ม IP วง LAN ของเครื่องเซิร์ฟเวอร์คุณเข้าไป
+                    url: 'http://192.168.100.139:15520/api', // 🟢 เพิ่ม IP วง LAN ของเครื่องเซิร์ฟเวอร์คุณเข้าไป
                     description: 'LAN Server'
                 }
             ], components: {
@@ -98,8 +98,18 @@ class App {
         this.app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
         this.app.use(this.requestLogger);
-        
-        this.app.use(express.json({ limit: "50mb" }));
+
+        // Capture raw JSON body only for external integrations so HMAC signatures
+        // can be verified against the exact bytes the caller signed.
+        this.app.use(express.json({
+            limit: "50mb",
+            verify: (req, _res, buf) => {
+                const request = req as unknown as { originalUrl?: string; rawBody?: Buffer };
+                if (request.originalUrl?.startsWith('/api/v1/integrations')) {
+                    request.rawBody = Buffer.from(buf);
+                }
+            },
+        }));
         this.app.use(express.urlencoded({ extended: true }));
         this.app.use(cookieParser());
         // this.app.use(bodyParser.json({ limit: '50mb' }));
@@ -139,7 +149,7 @@ class App {
         this.app.use('/api/auth/login', authLimiter);
         this.app.use('/api/auth/refresh', authLimiter);
 
-this.app.use('/api/pdf', heavyTaskLimiter);
+        this.app.use('/api/pdf', heavyTaskLimiter);
         this.app.use('/api/generate', heavyTaskLimiter);
 
         // // Mount employee and user routes with JWT authentication placeholder

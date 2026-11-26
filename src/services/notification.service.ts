@@ -8,6 +8,12 @@ import { CreateNotificationInput, RecipientType } from '../types/notification';
 import axios from 'axios';
 import crypto from 'crypto';
 
+export interface BulkNotificationResult {
+    totalSent: number;
+    successCount: number;
+    failedPhones: string[];
+}
+
 // export interface SendNotificationDTO {
 //     recipient_type: 'CUSTOMER' | 'STAFF';
 //     recipient_id: number;
@@ -229,6 +235,58 @@ class NotificationService {
             const errorMsg = error.response?.data?.message || error.message;
             logger.error(`[SuperApp Notif] Failed to send: ${errorMsg}`);
             return false;
+        }
+    }
+
+    /**
+     * 🌟 ฟังก์ชันใหม่สำหรับ Broadcast (รองรับการดึงเบอร์ที่ล้มเหลวกลับมา)
+     */
+    public async sendSuperAppNotificationBulk(phones: string[], title: string, message: string): Promise<BulkNotificationResult> {
+        let successCount = 0;
+        let failedPhones: string[] = [];
+
+        try {
+            const url = process.env.SUPERAPP_NOTIFICATION_URL || 'https://notification.inseemicrofinance.com/api/v1/notification/sendnotification-finance';
+            const secretKey = process.env.SUPERAPP_SECRET_KEY || '7b27909a12c2b9ef48d911624e6041d860b0d3a06bff2825646968c75ceb674f';
+            if (!url || !secretKey) {
+                logger.error('[SuperApp Notif Bulk] Missing Environment Variables: SUPERAPP_NOTIFICATION_URL or SUPERAPP_SECRET_KEY');
+                return { totalSent: phones.length, successCount: 0, failedPhones: phones }; // Fail-Fast
+            }
+
+            const signature = crypto.createHash('sha256').update(secretKey).digest('hex');
+
+            // 2. จัดการ Format เบอร์โทร
+            const formattedPhones = phones.map(p => {
+                let clean = p.replace(/\D/g, '');
+                if (clean.startsWith('856')) clean = clean.substring(3);
+                if (clean.startsWith('0')) clean = clean.substring(1);
+                return clean;
+            }).filter(p => p.length >= 8);
+
+            if (formattedPhones.length === 0) {
+                return { totalSent: 0, successCount: 0, failedPhones: phones };
+            }
+
+            const payload = { phones: formattedPhones, title, message };
+
+            // 3. ยิง API
+            const response = await axios.post(url, payload, {
+                headers: { 'signature': signature, 'Content-Type': 'application/json' },
+                timeout: 15000 // 15 วินาที
+            });
+
+            // 4. คำนวณผลลัพธ์
+            const responseData = response.data || {};
+            const apiFailedPhones: string[] = responseData.failed_phones || responseData.errors || [];
+
+            failedPhones = [...apiFailedPhones];
+            successCount = formattedPhones.length - failedPhones.length;
+
+            return { totalSent: formattedPhones.length, successCount, failedPhones };
+
+        } catch (error: any) {
+            logger.error(`[SuperApp Notif Bulk] Failed: ${error.message}`);
+            return { totalSent: phones.length, successCount: 0, failedPhones: phones };
         }
     }
 

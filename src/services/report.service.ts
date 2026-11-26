@@ -151,6 +151,7 @@ class ReportService {
             }
 
             // 🌟 ໃຊ້ Raw SQL ເພື່ອເຮັດ Window Function COUNT(*) ສຳລັບ Pagination ທີ່ໄວທີ່ສຸດ
+            // 🌟 ໃຊ້ Raw SQL ເພື່ອເຮັດ Window Function COUNT(*) ສຳລັບ Pagination ທີ່ໄວທີ່ສຸດ
             const sqlQuery = `
                 SELECT 
                     la.id as application_id,
@@ -168,7 +169,14 @@ class ReportService {
                         END
                     ), 0) as max_dpd,
 
-                    SUM(CASE WHEN r.payment_status IN ('unpaid', 'partial', 'overdue') THEN r.remaining_principal ELSE 0 END) as outstanding_principal,
+                    -- 🌟 แกัไขที่นี่: ใช้ principal_amount หักลบด้วย paid_principal (ถ้ามี) แทนการรวม remaining_principal
+                    SUM(
+                        CASE 
+                            WHEN r.payment_status IN ('unpaid', 'partial', 'overdue') 
+                            THEN (r.principal_amount - COALESCE(r.paid_principal, 0))
+                            ELSE 0 
+                        END
+                    ) as outstanding_principal,
 
                     COUNT(*) OVER() as total_records
 

@@ -6,7 +6,7 @@ export class AdminService {
 
     async executeFullOverride(loanId: number, payload: any, evidenceUrl: string, performedBy: number) {
         const t = await db.sequelize.transaction();
-        const tablesAffected = new Set<string>(['loan_applications']); 
+        const tablesAffected = new Set<string>(['loan_applications']);
 
         try {
             // ==========================================
@@ -16,17 +16,17 @@ export class AdminService {
             if (!loan) throw new Error('Loan not found');
 
             const oldData = loan.toJSON();
-            let { 
-                status, product_id, variant_id, total_amount, down_payment, loan_period, interest_rate, monthly_pay, first_installment_date,
-                cust_first_name, cust_last_name, cust_gender, cust_phone, cust_dob, cust_age, 
-                cust_identity_number, cust_census_number, cust_account_number, cust_issue_place, cust_issue_date, 
+            let {
+                status, product_id, variant_id, total_amount, down_payment, loan_period, interest_rate, interest_type, monthly_pay, first_installment_date,
+                cust_first_name, cust_last_name, cust_gender, cust_phone, cust_dob, cust_age,
+                cust_identity_number, cust_census_number, cust_account_number, cust_issue_place, cust_issue_date,
                 cust_unit, cust_province_id, cust_district_id, cust_address, cust_occupation, cust_income, cust_other_debt,
-                work_company_name, work_phone, work_employment_type, work_business_type, work_department, 
-                work_position, work_duration_years, work_duration_months, work_province_id, work_district_id, 
+                work_company_name, work_phone, work_employment_type, work_business_type, work_department,
+                work_position, work_duration_years, work_duration_months, work_province_id, work_district_id,
                 work_salary, work_business_detail, work_address,
-                guar_ref_type, guar_name, guar_phone, guar_relationship, guar_identity_number, guar_dob, 
-                guar_age, guar_occupation, guar_address, guar_province_id, guar_district_id, 
-                guar_work_company_name, guar_work_phone, guar_work_position, guar_work_salary, 
+                guar_ref_type, guar_name, guar_phone, guar_relationship, guar_identity_number, guar_dob,
+                guar_age, guar_occupation, guar_address, guar_province_id, guar_district_id,
+                guar_work_company_name, guar_work_phone, guar_work_position, guar_work_salary,
                 guar_work_province_id, guar_work_district_id, guar_work_location
             } = payload.data;
 
@@ -38,7 +38,7 @@ export class AdminService {
             const safeMonthlyPay = Number(monthly_pay) || 0;
             const safePeriod = Number(loan_period) || 0;
 
-            const principal = safeTotalAmount - safeDownPayment;
+            const principal = Math.max(0, safeTotalAmount - safeDownPayment);
             const computed_total_interest = Math.max(0, (safeMonthlyPay * safePeriod) - principal);
 
             // ==========================================
@@ -50,7 +50,8 @@ export class AdminService {
 
             const hasFinancialChanged = (
                 oldData.total_amount !== total_amount || oldData.loan_period !== loan_period ||
-                oldData.interest_rate_at_apply !== interest_rate || oldData.down_payment !== down_payment
+                oldData.interest_rate_at_apply !== interest_rate || oldData.down_payment !== down_payment ||
+                oldData.interest_type !== interest_type
             );
 
             if (paidInstallments > 0 && hasFinancialChanged) {
@@ -59,12 +60,6 @@ export class AdminService {
 
             if (actionType === 'CANCEL_ONLY' || actionType === 'CANCEL_AND_RECREATE') {
                 status = 'cancelled';
-            }
-
-            if (['CHANGE_PAYMENT_DATE', 'FULL_OVERRIDE'].includes(actionType) && first_installment_date) {
-                if (!first_installment_date || isNaN(new Date(first_installment_date).getTime())) {
-                    throw new Error('ກະລຸນາລະບຸວັນທີຜ່ອນງວດທຳອິດໃຫ້ຖືກຕ້ອງ (Valid First Installment Date)');
-                }
             }
 
             // ==========================================
@@ -78,11 +73,11 @@ export class AdminService {
                 if (newStatusIndex > oldStatusIndex) {
                     throw new Error(`ລະບົບປະຕິເສດ: ບໍ່ສາມາດປ່ຽນສະຖານະໄປຂ້າງໜ້າໄດ້ (ຈາກ ${oldData.status} ໄປ ${status})`);
                 }
-                
+
                 if (newStatusIndex < oldStatusIndex) {
                     const targetRoles = ['credit_head', 'approver_1', 'approver_2', 'approver_3', 'finance_staff'];
-                    const oldSignatures = await db.document_signatures.findAll({ 
-                        where: { application_id: loanId, role_type: { [Op.in]: targetRoles } }, transaction: t 
+                    const oldSignatures = await db.document_signatures.findAll({
+                        where: { application_id: loanId, role_type: { [Op.in]: targetRoles } }, transaction: t
                     });
 
                     if (oldSignatures.length > 0) {
@@ -95,28 +90,10 @@ export class AdminService {
                 }
             }
 
-            // ==========================================
-            // 4. Stock Logic
-            // ==========================================
-            const wasStockDeducted = ['approved', 'disbursed'].includes(oldData.status!);
-            const isStockDeductedNow = ['approved', 'disbursed'].includes(status);
             const isProductChanged = (oldData.product_id !== product_id || oldData.variant_id !== variant_id);
 
-            if (wasStockDeducted && (!isStockDeductedNow || isProductChanged)) {
-                if (oldData.variant_id) {
-                    await db.product_variants.increment('stock_quantity', { by: 1, where: { id: oldData.variant_id }, transaction: t });
-                }
-            }
-            if (isStockDeductedNow && (!wasStockDeducted || isProductChanged)) {
-                if (variant_id) {
-                    const targetVariant = await db.product_variants.findByPk(variant_id, { transaction: t });
-                    if (!targetVariant || targetVariant.stock_quantity < 1) throw new Error('ສະຕັອກສິນຄ້າໃໝ່ (Variant) ບໍ່ພຽງພໍ!');
-                    await targetVariant.decrement('stock_quantity', { by: 1, transaction: t });
-                }
-            }
-
             // ==========================================
-            // 🚀 5. ແກ້ໄຂຂໍ້ມູນບຸກຄົນຫຼັກ (Master Data)
+            // 🚀 4. ແກ້ໄຂຂໍ້ມູນບຸກຄົນຫຼັກ (Master Data)
             // ==========================================
             if (['FULL_OVERRIDE', 'CHANGE_CUSTOMER_INFO'].includes(actionType) && loan.customer_id) {
                 await db.customers.update({
@@ -171,7 +148,7 @@ export class AdminService {
             }
 
             // ==========================================
-            // 🚀 6. ຊິ້ງຂໍ້ມູນເຂົ້າຕາຕະລາງ ໂທຢືນຢັນ (Call Verifications)
+            // 🚀 5. ຊິ້ງຂໍ້ມູນເຂົ້າຕາຕະລາງ ໂທຢືນຢັນ (Call Verifications)
             // ==========================================
             if (['FULL_OVERRIDE', 'CHANGE_CUSTOMER_INFO', 'CHANGE_WORK_INFO', 'CHANGE_GUARANTOR_INFO'].includes(actionType)) {
                 if (work_phone && ['FULL_OVERRIDE', 'CHANGE_WORK_INFO'].includes(actionType)) {
@@ -201,10 +178,10 @@ export class AdminService {
             }
 
             // ==========================================
-            // 🚀 7. ຊິ້ງຂໍ້ມູນເຂົ້າຕາຕະລາງ ສັນຍາ (Loan Contract) ໃຫ້ກົງກັນ 100%
+            // 🚀 6. ຊິ້ງຂໍ້ມູນເຂົ້າຕາຕະລາງ ສັນຍາ (Loan Contract) ໃຫ້ກົງກັນ 100%
             // ==========================================
             const contract = await db.loan_contract.findOne({ where: { loan_id: loanId }, transaction: t });
-            
+
             if (contract) {
                 let contractUpdates: any = {};
 
@@ -214,7 +191,7 @@ export class AdminService {
                             ...contractUpdates,
                             total_amount: total_amount, product_price: total_amount, product_down_payment: down_payment,
                             interest_rate_at_apply: interest_rate, loan_period: loan_period, monthly_pay: monthly_pay,
-                            total_interest: computed_total_interest // 🌟 អັບເດດດອກເບ້ຍລວມ
+                            total_interest: computed_total_interest
                         };
 
                         if (isProductChanged) {
@@ -277,22 +254,26 @@ export class AdminService {
             }
 
             // ==========================================
-            // 🚀 8. Update Loan Main Table
+            // 🚀 7. Update Loan Main Table
             // ==========================================
-            const loanUpdateData: any = { 
-                status, product_id, variant_id, total_amount, down_payment, loan_period, interest_rate_at_apply: interest_rate, monthly_pay 
+            const loanUpdateData: any = {
+                status, product_id, variant_id, total_amount, down_payment, loan_period, interest_rate_at_apply: interest_rate, interest_type: interest_type, monthly_pay
             };
 
-            if (['CHANGE_PAYMENT_DATE', 'FULL_OVERRIDE'].includes(actionType) && first_installment_date) {
-                const startDate = new Date(first_installment_date);
-                loanUpdateData.payment_day = startDate.getDate();
-                loanUpdateData.first_due_date = first_installment_date;
+            if (['CHANGE_PAYMENT_DATE', 'FULL_OVERRIDE', 'CHANGE_PARTNER', 'CHANGE_PRODUCT'].includes(actionType)) {
+                if (first_installment_date) {
+                    const startDate = new Date(first_installment_date);
+                    if (!isNaN(startDate.getTime())) {
+                        loanUpdateData.payment_day = startDate.getDate();
+                        loanUpdateData.first_due_date = first_installment_date; // 🌟 ບັນທຶກວັນທີງວດທຳອິດຖ້າມີ
+                    }
+                }
             }
 
             await loan.update(loanUpdateData, { transaction: t });
 
             // ==========================================
-            // 🚀 9. Handle Repayment Schedules (ຕາຕະລາງຜ່ອນ)
+            // 🚀 8. Handle Repayment Schedules (ຕາຕະລາງຜ່ອນ)
             // ==========================================
             const currentScheduleHeader = await db.repayment_schedules.findOne({
                 where: { application_id: loanId, status: 'approved' },
@@ -303,105 +284,142 @@ export class AdminService {
             if (['CANCEL_ONLY', 'CANCEL_AND_RECREATE'].includes(actionType)) {
                 if (currentScheduleHeader) {
                     await currentScheduleHeader.update({ status: 'cancelled' }, { transaction: t });
-                    
-                    // 🌟 ປ້ອງກັນປະຫວັດການຈ່າຍຫາຍ: ລຶບສະເພາະງວດທີ່ຍັງບໍ່ຈ່າຍ 🌟
+
                     if (paidInstallments === 0) {
-                        // ຖ້າບໍ່ເຄີຍຈ່າຍເລີຍ: ລຶບຄ່າງວດທີ່ຄ້າງຢູ່ອອກໃຫ້ສະອາດ
-                        await db.repayments.destroy({ 
-                            where: { schedule_id: currentScheduleHeader.id, payment_status: 'unpaid' }, 
-                            transaction: t 
+                        await db.repayments.destroy({
+                            where: { schedule_id: currentScheduleHeader.id, payment_status: 'unpaid' },
+                            transaction: t
                         });
-                    } else {
-                        // ຖ້າເຄີຍຈ່າຍແລ້ວ: ຫ້າມລຶບເດັດຂາດ! ປະໄວ້ໃຫ້ເປັນປະຫວັດ 
-                        // ເພາະ Header ຖືກປ່ຽນເປັນ cancelled ລະບົບຈະບໍ່ເອົາມາຄິດໄລ່ແລ້ວ
-                        console.log(`[Audit] Loan ${loanId} cancelled but retained repayment history due to ${paidInstallments} paid installments.`);
                     }
-                    
                     tablesAffected.add('repayment_schedules');
                 }
-            } 
-            else if (['CHANGE_PAYMENT_DATE', 'FULL_OVERRIDE'].includes(actionType) && first_installment_date) {
-                if (!currentScheduleHeader) throw new Error('ບໍ່ພົບຕາຕະລາງຜ່ອນຊຳລະເດີມທີ່ຖືກອະນຸມັດ');
+            }
+            else if (['CHANGE_PAYMENT_DATE', 'FULL_OVERRIDE', 'CHANGE_PARTNER', 'CHANGE_PRODUCT'].includes(actionType)) {
 
-                const startDate = new Date(first_installment_date);
-                const anchorDay = startDate.getDate();
-                const startMonth = startDate.getMonth();
-                const startYear = startDate.getFullYear();
-
-                const oldDetails = await db.repayments.findAll({
-                    where: { schedule_id: currentScheduleHeader.id },
-                    order: [['installment_no', 'ASC']],
-                    transaction: t
-                });
-
-                if (paidInstallments === 0) {
-                    await db.repayments.destroy({ where: { schedule_id: currentScheduleHeader.id }, transaction: t });
-                    const newDetailsData: any[] = []; 
-                    
-                    for (let i = 0; i < oldDetails.length; i++) {
-                        const monthOffset = oldDetails[i].installment_no - 1; 
-                        const targetMonth = startMonth + monthOffset;
-                        let nextDueDate = new Date(startYear, targetMonth, anchorDay);
-                        if (nextDueDate.getMonth() !== (targetMonth % 12)) nextDueDate = new Date(startYear, targetMonth + 1, 0); 
-
-                        const y = nextDueDate.getFullYear();
-                        const m = String(nextDueDate.getMonth() + 1).padStart(2, '0');
-                        const d = String(nextDueDate.getDate()).padStart(2, '0');
-
-                        newDetailsData.push({
-                            application_id: loanId, schedule_id: currentScheduleHeader.id, 
-                            installment_no: oldDetails[i].installment_no, due_date: `${y}-${m}-${d}`,
-                            principal_amount: oldDetails[i].principal_amount, interest_amount: oldDetails[i].interest_amount,
-                            total_due: oldDetails[i].total_due, remaining_principal: oldDetails[i].remaining_principal,
-                            payment_status: 'unpaid', paid_principal: 0, paid_interest: 0, paid_penalty: 0,
-                            penalty: oldDetails[i].penalty || 0, discounts: oldDetails[i].discounts || 0 
-                        });
-                    }
-                    await db.repayments.bulkCreate(newDetailsData, { transaction: t });
-                    
-                    // 🌟 ຖ້າບໍ່ມີການຊຳລະໃດໆ, ພຽງແຕ່ອັບເດດ Header ໃຫ້ຕົງກັບຂໍ້ມູນການເງິນໃໝ່
-                    await currentScheduleHeader.update({
-                        total_principal: principal,
-                        total_interest: computed_total_interest
-                    }, { transaction: t });
-
-                } else {
-                    await currentScheduleHeader.update({ status: 'restructured' }, { transaction: t });
-                    const newScheduleHeader = await db.repayment_schedules.create({
-                        application_id: loanId, version: Number(currentScheduleHeader.version) + 1,
-                        total_principal: principal, // 🌟 ອັບເດດເງິນຕົ້ນລວມ
-                        total_interest: computed_total_interest, // 🌟 ອັບເດດດອກເບ້ຍລວມ
-                        status: 'approved', approved_by: performedBy, approved_at: new Date(), created_by: performedBy
-                    }, { transaction: t });
-
-                    await db.repayments.update(
-                        { schedule_id: newScheduleHeader.id },
-                        { where: { schedule_id: currentScheduleHeader.id }, transaction: t }
-                    );
-
-                    const allDetails = await db.repayments.findAll({
-                        where: { schedule_id: newScheduleHeader.id },
+                if (currentScheduleHeader) {
+                    const oldDetails = await db.repayments.findAll({
+                        where: { schedule_id: currentScheduleHeader.id },
                         order: [['installment_no', 'ASC']],
                         transaction: t
                     });
 
-                    for (let i = 0; i < allDetails.length; i++) {
-                        const monthOffset = allDetails[i].installment_no - 1; 
-                        const targetMonth = startMonth + monthOffset;
-                        let nextDueDate = new Date(startYear, targetMonth, anchorDay);
-                        if (nextDueDate.getMonth() !== (targetMonth % 12)) nextDueDate = new Date(startYear, targetMonth + 1, 0); 
+                    let targetFirstDateStr = first_installment_date;
+                    if (!targetFirstDateStr && oldDetails.length > 0) {
+                        targetFirstDateStr = String(oldDetails[0].due_date);
+                    }
 
-                        const y = nextDueDate.getFullYear();
-                        const m = String(nextDueDate.getMonth() + 1).padStart(2, '0');
-                        const d = String(nextDueDate.getDate()).padStart(2, '0');
-                        
-                        await allDetails[i].update({ due_date: `${y}-${m}-${d}` }, { transaction: t });
+                    if (!targetFirstDateStr) throw new Error('ບໍ່ສາມາດສ້າງຕາຕະລາງໃໝ່ໄດ້ເນື່ອງຈາກບໍ່ມີ ວັນທີຜ່ອນງວດທຳອິດ');
+
+                    const startDate = new Date(targetFirstDateStr);
+                    const anchorDay = startDate.getDate();
+                    const startMonth = startDate.getMonth();
+                    const startYear = startDate.getFullYear();
+
+                    const dateChanged = first_installment_date && oldDetails.length > 0 && String(oldDetails[0].due_date) !== first_installment_date;
+
+                    if (hasFinancialChanged || dateChanged) {
+                        if (paidInstallments === 0) {
+                            await db.repayments.destroy({ where: { schedule_id: currentScheduleHeader.id }, transaction: t });
+                            const newDetailsData: any[] = [];
+
+                            // 🌟 ປ່ຽນມາໃຊ້ຕົວປ່ຽນສະສົມ ເພື່ອຄິດໄລ່ຍອດເສດໃນງວດສຸດທ້າຍ 🌟
+                            let accumulatedPrincipal = 0;
+                            let accumulatedInterest = 0;
+                            let currentRemainingPrincipal = principal;
+
+                            for (let i = 0; i < safePeriod; i++) {
+                                const targetMonthLoop = startMonth + i;
+                                let nextDueDate = new Date(startYear, targetMonthLoop, anchorDay);
+                                if (nextDueDate.getMonth() !== (targetMonthLoop % 12)) nextDueDate = new Date(startYear, targetMonthLoop + 1, 0);
+
+                                const y = nextDueDate.getFullYear();
+                                const m = String(nextDueDate.getMonth() + 1).padStart(2, '0');
+                                const d = String(nextDueDate.getDate()).padStart(2, '0');
+
+                                let currentPrincipal = 0;
+                                let currentInterest = 0;
+
+                                // ຖ້າບໍ່ມີຫຍັງປ່ຽນແປງ ເອົາຍອດເດີມມາໃຊ້ເລີຍ
+                                if (!hasFinancialChanged && oldDetails.length === safePeriod) {
+                                    currentPrincipal = Number(oldDetails[i].principal_amount);
+                                    currentInterest = Number(oldDetails[i].interest_amount);
+                                } else {
+                                    // 🌟 ຖ້າເປັນງວດສຸດທ້າຍ ໃຫ້ເອົາຍອດທີ່ເຫຼືອທັງໝົດມາປິດ (Absorb remainder)
+                                    if (i === safePeriod - 1) {
+                                        currentPrincipal = principal - accumulatedPrincipal;
+                                        currentInterest = computed_total_interest - accumulatedInterest;
+                                    } else {
+                                        // 🌟 ປັດຂຶ້ນສະເໝີສຳລັບງວດທົ່ວໄປ (Math.ceil) ປ້ອງກັນເງິນເສດ
+                                        currentPrincipal = Math.ceil(principal / safePeriod);
+                                        currentInterest = Math.ceil(computed_total_interest / safePeriod);
+                                    }
+                                }
+
+                                accumulatedPrincipal += currentPrincipal;
+                                accumulatedInterest += currentInterest;
+                                currentRemainingPrincipal -= currentPrincipal;
+
+                                const currentTotalDue = currentPrincipal + currentInterest;
+
+                                newDetailsData.push({
+                                    application_id: loanId,
+                                    schedule_id: currentScheduleHeader.id,
+                                    installment_no: i + 1,
+                                    due_date: `${y}-${m}-${d}`,
+                                    principal_amount: currentPrincipal,
+                                    interest_amount: currentInterest,
+                                    total_due: currentTotalDue,
+                                    remaining_principal: Math.max(0, currentRemainingPrincipal),
+                                    payment_status: 'unpaid', paid_principal: 0, paid_interest: 0, paid_penalty: 0,
+                                    penalty: 0, discounts: 0
+                                });
+                            }
+                            await db.repayments.bulkCreate(newDetailsData, { transaction: t });
+
+                            await currentScheduleHeader.update({
+                                total_principal: principal,
+                                total_interest: computed_total_interest
+                            }, { transaction: t });
+
+                        } else {
+                            await currentScheduleHeader.update({ status: 'restructured' }, { transaction: t });
+                            const newScheduleHeader = await db.repayment_schedules.create({
+                                application_id: loanId, version: Number(currentScheduleHeader.version) + 1,
+                                total_principal: principal,
+                                total_interest: computed_total_interest,
+                                status: 'approved', approved_by: performedBy, approved_at: new Date(), created_by: performedBy
+                            }, { transaction: t });
+
+                            await db.repayments.update(
+                                { schedule_id: newScheduleHeader.id },
+                                { where: { schedule_id: currentScheduleHeader.id }, transaction: t }
+                            );
+
+                            const allDetails = await db.repayments.findAll({
+                                where: { schedule_id: newScheduleHeader.id },
+                                order: [['installment_no', 'ASC']],
+                                transaction: t
+                            });
+
+                            for (let i = 0; i < allDetails.length; i++) {
+                                const monthOffset = allDetails[i].installment_no - 1;
+                                const targetMonthLoop = startMonth + monthOffset;
+                                let nextDueDate = new Date(startYear, targetMonthLoop, anchorDay);
+                                if (nextDueDate.getMonth() !== (targetMonthLoop % 12)) nextDueDate = new Date(startYear, targetMonthLoop + 1, 0);
+
+                                const y = nextDueDate.getFullYear();
+                                const m = String(nextDueDate.getMonth() + 1).padStart(2, '0');
+                                const d = String(nextDueDate.getDate()).padStart(2, '0');
+
+                                await allDetails[i].update({ due_date: `${y}-${m}-${d}` }, { transaction: t });
+                            }
+                        }
+                        tablesAffected.add('repayment_schedules');
                     }
                 }
-                tablesAffected.add('repayment_schedules');
             }
 
-            // 🚀 10. Manual Linkage & Change Log
+            // 🚀 9. Manual Linkage & Change Log
             let targetReplacementId: number | null = null;
             if (actionType === 'CANCEL_AND_RECREATE') {
                 const newLoanIdStr = payload.data.replacement_loan_id_str;
@@ -415,27 +433,43 @@ export class AdminService {
             await db.loan_change_requests.create({
                 application_id: loanId, requested_by: performedBy, reference_doc: payload.audit.reference_doc,
                 change_type: actionType, old_data: oldData, reason: payload.audit.reason,
-                evidence_urls: evidenceUrl, replacement_loan_id: targetReplacementId, 
+                evidence_urls: evidenceUrl, replacement_loan_id: targetReplacementId,
                 status: 'executed', new_data: loan.toJSON()
             } as any, { transaction: t });
 
             // ==========================================
-            // 11. Commit & Cache Invalidation
+            // 10. Commit & Cache Invalidation
             // ==========================================
             await t.commit();
 
             if (redisService.isClientConnected()) {
+                // ລຶບ Cache ຂອງ List ແລະ Dashboard
                 await redisService.delByPattern('cache:loan_applications:list:*');
                 await redisService.delByPattern('cache:dashboard:*');
                 await redisService.delByPattern(`cache:customer:*`);
+
+                // ລຶບ Cache ຂອງ Application ແລະ ຕາຕະລາງຜ່ອນ
                 await redisService.del(`cache:loan_application:${loanId}`);
                 await redisService.del(`cache:repayment_schedule:${loanId}`);
-                await redisService.del(`cache:pdf:repayment_schedule:${loanId}`); 
-                await redisService.delByPattern(`*repayment_schedule*${loanId}*`); 
+                await redisService.del(`cache:pdf:repayment_schedule:${loanId}`);
+                await redisService.delByPattern(`*repayment_schedule*${loanId}*`);
+
+                // 🌟 ແກ້ໄຂໃໝ່: ລຶບ Cache ຂອງສັນຍາ (Contract) ທຸກຮູບແບບ 🌟
+                // 1. ລຶບໂດຍໃຊ້ Application ID (ຕົວເລກ)
+                await redisService.delByPattern(`*loan_contract*${loanId}*`);
+                await redisService.delByPattern(`*pdf*contract*${loanId}*`);
+                await redisService.del(`cache:pdf:contract:${loanId}`);
+
+                // 2. ລຶບໂດຍໃຊ້ Loan ID (ໂຕໜັງສື ເຊັ່ນ LN-2026-XXXX)
+                if (oldData.loan_id) {
+                    await redisService.delByPattern(`*contract*${oldData.loan_id}*`);
+                }
+
+                // 3. ລຶບໂດຍໃຊ້ Contract ID ແທ້ໆ (ກັນໜຽວ)
                 const c = await db.loan_contract.findOne({ where: { loan_id: loanId } });
                 if (c) {
-                    await redisService.del(`cache:pdf:contract:${c.id}`); 
-                    await redisService.delByPattern(`*contract*${c.id}*`); 
+                    await redisService.del(`cache:pdf:contract:${c.id}`);
+                    await redisService.delByPattern(`*contract*${c.id}*`);
                 }
             }
 

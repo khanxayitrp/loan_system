@@ -107,6 +107,9 @@ class LoanContractService {
                 ref_company_location: data.refCompanyLocation,
                 ref_company_workYear: data.refCompanyWorkYear,
                 ref_position: data.refPosition,
+                // // 🟢 เพิ่ม Mapping สำหรับ Province/District ที่ทำงานของผู้ค้ำประกัน 🟢
+                // ref_work_province_id: data.ref_work_province_id || data.refWorkProvinceId || null,
+                // ref_work_district_id: data.ref_work_district_id || data.refWorkDistrictId || null,
                 ref_income: data.refIncome || null,
                 ref_payroll_date: data.refPayrollDate || null,
                 ref_company_emp_number: data.refCompanyEmpNumber,
@@ -306,7 +309,7 @@ class LoanContractService {
             // ==========================================
             // ກວດສອບວ່າສັນຍານີ້ມີການລະບຸ ຜູ້ຄ້ຳປະກັນ ຫຼື ຜູ້ອ້າງອີງ ບໍ່
             const currentRefType = loanContractData.ref_Type || existingContract?.ref_Type || '';
-            
+
             if (currentRefType) {
                 // 🟢 Helper function ເພື່ອປ້ອງກັນຄ່າ undefined (Data Sanitization)
                 const getSafeValue = (newVal: any, oldVal: any, defaultVal: any = null) => {
@@ -317,10 +320,10 @@ class LoanContractService {
 
                 const syncRefType = getSafeValue(loanContractData.ref_Type, existingContract?.ref_Type, '');
                 const syncRefName = getSafeValue(loanContractData.ref_name, existingContract?.ref_name, '');
-                
+
                 // ຖ້າມີຊື່ຄົນຄ້ຳປະກັນ/ອ້າງອີງ ຈຶ່ງທຳການ Sync
                 if (syncRefName && syncRefName !== 'ບໍ່ມີ' && syncRefName !== 'ບໍ່ລະບຸ') {
-                    
+
                     const guarantorPayload: any = {
                         application_id: data.loan_id,
                         ref_type: syncRefType,
@@ -337,9 +340,12 @@ class LoanContractService {
                         work_salary: getSafeValue(loanContractData.ref_income, existingContract?.ref_income, 0),
                         date_of_birth: getSafeValue(loanContractData.ref_date_of_birth, existingContract?.ref_date_of_birth),
                         work_location: getSafeValue(loanContractData.ref_company_location, existingContract?.ref_company_location, ''),
-                        work_province_id: null, // ສາມາດເພີ່ມ Mapping ໃສ່ພາຍຫຼັງຖ້າມີ Field ເຫຼົ່ານີ້ສົ່ງມາ
-                        work_district_id: null, 
-                        work_phone: null 
+                        // 🟢 เพิ่ม Mapping สำหรับ Province/District ที่ทำงานของผู้ค้ำประกัน 🟢
+                        // อ่านค่าจาก loanContractData ที่เราเพิ่งอัปเดตไปข้างบน
+                        // ✅ ຢູ່ ຕາຕະລາງ loan_guarantors ໃຫ້ໃຊ້ 2 ບັນທັດນີ້ຕາມเดิมໄດ້เลยครับ
+                        work_province_id: getSafeValue(data.ref_work_province_id, data.refWorkProvinceId, null),
+                        work_district_id: getSafeValue(data.ref_work_district_id, data.refWorkDistrictId, null),
+                        work_phone: null
                     };
 
                     // ຄົ້ນຫາວ່າເຄີຍມີການບັນທຶກຜູ້ຄ້ຳປະກັນສຳລັບ Loan ນີ້ແລ້ວຫຼືຍັງ
@@ -534,19 +540,19 @@ class LoanContractService {
                 }
             }
             // ==========================================
-// ==========================================
+            // ==========================================
             // 🌟 3. CASCADING UPDATES ໄປຫາ LOAN_GUARANTORS (ສຳລັບ Update)
             // ==========================================
             // ກວດສອບວ່າສັນຍານີ້ມີການລະບຸ ຜູ້ຄ້ຳປະກັນ ຫຼື ຜູ້ອ້າງອີງ ບໍ່ (ດຶງຈາກ Payload ໃໝ່ ຫຼື ຂໍ້ມູນເກົ່າ)
             const currentRefType = (updateData.ref_Type !== undefined ? updateData.ref_Type : existingContract.ref_Type) || '';
-            
+
             if (currentRefType) {
                 const syncRefType = updateData.ref_Type !== undefined ? updateData.ref_Type : existingContract.ref_Type;
                 const syncRefName = updateData.ref_name !== undefined ? updateData.ref_name : existingContract.ref_name;
-                
+
                 // ຖ້າມີຊື່ຄົນຄ້ຳປະກັນ/ອ້າງອີງ ຈຶ່ງທຳການ Sync
                 if (syncRefName && syncRefName !== 'ບໍ່ມີ' && syncRefName !== 'ບໍ່ລະບຸ') {
-                    
+
                     const guarantorPayload: any = {
                         application_id: updateData.loan_id,
                         ref_type: syncRefType,
@@ -563,7 +569,7 @@ class LoanContractService {
                         work_salary: updateData.refIncome !== undefined ? updateData.refIncome : existingContract.ref_income,
                         date_of_birth: updateData.refDateOfBirth !== undefined ? updateData.refDateOfBirth : existingContract.ref_date_of_birth,
                         work_location: updateData.refCompanyLocation !== undefined ? updateData.refCompanyLocation : existingContract.ref_company_location,
-                        work_province_id: updateData.ref_company_province_id !== undefined ? updateData.ref_company_province_id : null, 
+                        work_province_id: updateData.ref_company_province_id !== undefined ? updateData.ref_company_province_id : null,
                         work_district_id: updateData.ref_company_district_id !== undefined ? updateData.ref_company_district_id : null,
                         work_phone: updateData.refCompanyPhone !== undefined ? updateData.refCompanyPhone : null
                     };

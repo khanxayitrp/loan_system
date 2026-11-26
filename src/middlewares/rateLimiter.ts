@@ -1,3 +1,4 @@
+import { Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import RedisStore from 'rate-limit-redis';
 import redisService from '../services/redis.service';
@@ -47,7 +48,62 @@ export const heavyTaskLimiter = rateLimit({
 });
 
 // =================================================================
-// 🟠 3. Auth Strict Limiter: ສຳລັບ API Login / Refresh
+// 🔑 3. External API-key Limiters: ສຳລັບ server-to-server integrations
+//    ໃຊ້ key_id ເປັນ key ເພື່ອບໍ່ໃຫ້ server ຫຼາຍເຄື່ອງທີ່ຢູ່ behind NAT ຕີກັນ
+// =================================================================
+const externalKeyGenerator = (req: Request): string =>
+  req.externalClient?.keyId ?? 'unauthenticated';
+
+const externalWindowMs = parseInt(process.env.EXTERNAL_SMS_RATE_LIMIT_WINDOW_MS || '60000', 10);
+
+const externalRateLimitHandler =
+  (message: string) =>
+  (req: Request, res: Response): void => {
+    res.status(429).json({
+      success: false,
+      message,
+      error: { code: 'RATE_LIMITED' },
+      meta: {
+        request_id: req.externalRequestId ?? 'unknown',
+        ...(req.externalClient
+          ? { tenant_id: req.externalClient.tenantId, mode: req.externalClient.mode }
+          : {}),
+      },
+    });
+  };
+
+export const externalOtpRequestLimiter = rateLimit({
+  store: getRedisStore('rate-limit:ext-otp-request:'),
+  windowMs: externalWindowMs,
+  max: parseInt(process.env.EXTERNAL_SMS_OTP_REQUEST_LIMIT_MAX || '20', 10),
+  keyGenerator: externalKeyGenerator,
+  handler: externalRateLimitHandler('Too many OTP requests for this API key.'),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+export const externalOtpVerifyLimiter = rateLimit({
+  store: getRedisStore('rate-limit:ext-otp-verify:'),
+  windowMs: externalWindowMs,
+  max: parseInt(process.env.EXTERNAL_SMS_OTP_VERIFY_LIMIT_MAX || '60', 10),
+  keyGenerator: externalKeyGenerator,
+  handler: externalRateLimitHandler('Too many OTP verification attempts for this API key.'),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+export const externalSmsSendLimiter = rateLimit({
+  store: getRedisStore('rate-limit:ext-sms-send:'),
+  windowMs: externalWindowMs,
+  max: parseInt(process.env.EXTERNAL_SMS_SEND_LIMIT_MAX || '60', 10),
+  keyGenerator: externalKeyGenerator,
+  handler: externalRateLimitHandler('Too many SMS requests for this API key.'),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// =================================================================
+// 🟠 4. Auth Strict Limiter: ສຳລັບ API Login / Refresh
 // =================================================================
 export const authLimiter = rateLimit({
   store: getRedisStore('rate-limit:auth:'), // 👈 ใส่ Prefix สำหรับ Auth

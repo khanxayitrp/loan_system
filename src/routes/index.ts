@@ -31,6 +31,7 @@ import purposeRouter from './credit-purpose.routes';
 import membershipRouter from './membership-origination.routes';
 import promotionRouter from './promotion.routes';
 import customerCibRouter from './customer-cib.routes';
+import externalSmsRouter from './externalSms.routes';
 
 const router = express.Router();
 
@@ -98,5 +99,7 @@ router.use('/membership', membershipRouter); // 🏦 Membership Origination Rout
 router.use('/promotions', promotionRouter); // 🏦 Promotion Routes
  
 router.use('/customers', customerCibRouter); // 🏦 Customer-Centric CIB Routes
+
+router.use('/v1/integrations', externalSmsRouter); // 🔐 External server-to-server OTP/SMS API
 
 export default router;
