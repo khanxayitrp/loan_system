@@ -4,7 +4,7 @@
 // import { Request, Response } from 'express';
 // import documentService from '../services/document.service';
 // import fileUploadService from '../services/fileUpload.service';
-// import { FILE_UPLOAD_CONFIG, DocumentType, UploadedFile } from '../types/file.types';
+// import { FILE_UPLOAD_CONFIG, DocumentType, UploadedFile, UploadCategory } from '../types/file.types';
 // import { logger } from '../utils/logger';
 // import { ValidationError, ForbiddenError, handleErrorResponse } from '../utils/errors';
 
@@ -482,7 +482,7 @@
 import { Request, Response } from 'express';
 import documentService from '../services/document.service';
 import fileUploadService from '../services/fileUpload.service';
-import { FILE_UPLOAD_CONFIG, DocumentType, UploadedFile } from '../types/file.types';
+import { FILE_UPLOAD_CONFIG, DocumentType, UploadedFile, UploadCategory } from '../types/file.types';
 import { logger } from '../utils/logger';
 import { ValidationError, ForbiddenError, handleErrorResponse } from '../utils/errors';
 import { db } from '../models/init-models'; // 🌟 Import DB สำหรับค้นหาไฟล์เก่า
@@ -1152,6 +1152,79 @@ class UploadController {
 
       // (Option) ถ้า DB พัง แต่อัปโหลดไฟล์ไปที่ MinIO สำเร็จแล้ว อาจจะสั่งลบไฟล์ทิ้งด้วยก็ได้เพื่อประหยัดพื้นที่
 
+      const errResp = handleErrorResponse(error);
+      res.status(errResp.status).json(errResp);
+    }
+  }
+
+  // ============================================================================
+  // ── Presigned URLs (MinIO Direct Upload / Download) ────────────────────────
+  // ============================================================================
+
+  async getPresignedUploadUrl(req: Request, res: Response): Promise<void> {
+    try {
+      const fileName = req.body.fileName || req.body.file_name;
+      const contentType = req.body.contentType || req.body.content_type;
+      const category = (req.body.category || 'DOCUMENTS') as UploadCategory;
+      const prefix = req.body.prefix as string | undefined;
+      const expiresIn = req.body.expiresIn ? Number(req.body.expiresIn) : undefined;
+
+      if (!fileName || !contentType) {
+        throw new ValidationError('Missing required fields: fileName and contentType');
+      }
+
+      if (expiresIn !== undefined && (Number.isNaN(expiresIn) || expiresIn <= 0)) {
+        throw new ValidationError('expiresIn must be a positive number');
+      }
+
+      const result = await fileUploadService.generatePresignedUploadUrl({
+        fileName,
+        contentType,
+        category,
+        prefix,
+        expiresIn
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'Presigned upload URL generated successfully',
+        data: result
+      });
+    } catch (error) {
+      logger.error('Error in getPresignedUploadUrl:', error);
+      const errResp = handleErrorResponse(error);
+      res.status(errResp.status).json(errResp);
+    }
+  }
+
+  async getPresignedDownloadUrl(req: Request, res: Response): Promise<void> {
+    try {
+      const identifier =
+        (req.query.key as string) ||
+        (req.query.fileUrl as string) ||
+        (req.query.file_url as string) ||
+        (req.query.objectKey as string) ||
+        (req.query.object_key as string);
+      const expiresInRaw = req.query.expiresIn as string | undefined;
+      const expiresIn = expiresInRaw ? Number(expiresInRaw) : undefined;
+
+      if (!identifier) {
+        throw new ValidationError('Missing required query parameter: key or fileUrl');
+      }
+
+      if (expiresIn !== undefined && (Number.isNaN(expiresIn) || expiresIn <= 0)) {
+        throw new ValidationError('expiresIn must be a positive number');
+      }
+
+      const result = await fileUploadService.generatePresignedDownloadUrl(identifier, expiresIn);
+
+      res.status(200).json({
+        success: true,
+        message: 'Presigned download URL generated successfully',
+        data: result
+      });
+    } catch (error) {
+      logger.error('Error in getPresignedDownloadUrl:', error);
       const errResp = handleErrorResponse(error);
       res.status(errResp.status).json(errResp);
     }

@@ -418,5 +418,67 @@ router.post(
   uploadController.uploadBatchSignatures // ชื่อฟังก์ชันที่เราเพิ่งสร้างใหม่
 );
 
+/**
+ * @swagger
+ * /upload/presigned-url:
+ *   post:
+ *     summary: Generate a MinIO presigned PUT URL for direct frontend upload
+ *     tags: [Upload]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - fileName
+ *               - contentType
+ *             properties:
+ *               fileName:
+ *                 type: string
+ *               contentType:
+ *                 type: string
+ *               category:
+ *                 type: string
+ *                 default: DOCUMENTS
+ *               prefix:
+ *                 type: string
+ *               expiresIn:
+ *                 type: integer
+ *                 default: 300
+ *     responses:
+ *       200:
+ *         description: Presigned upload URL generated
+ */
+router.post('/presigned-url', uploadController.getPresignedUploadUrl);
+
+/**
+ * @swagger
+ * /upload/presigned-url:
+ *   get:
+ *     summary: Generate a MinIO presigned GET URL for viewing/downloading a file
+ *     tags: [Upload]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: key
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: expiresIn
+ *         required: false
+ *         schema:
+ *           type: integer
+ *           default: 300
+ *     responses:
+ *       200:
+ *         description: Presigned download URL generated
+ */
+router.get('/presigned-url', uploadController.getPresignedDownloadUrl);
+
 export default router;
 

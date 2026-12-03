@@ -463,6 +463,26 @@ interface DocumentRecord {
 }
 
 class DocumentService {
+  /**
+   * แปลง file_url เป็น Presigned GET URL ชั่วคราว (1 ชั่วโมง) สำหรับส่งให้ Frontend
+   */
+  private async attachPresignedUrl(doc: DocumentRecord): Promise<DocumentRecord> {
+    if (!doc.file_url) return doc;
+    try {
+      const { downloadUrl } = await fileUploadService.generatePresignedDownloadUrl(doc.file_url, 3600);
+      return {
+        ...doc,
+        file_url: downloadUrl
+      };
+    } catch (error) {
+      logger.warn(`Failed to generate presigned URL for ${doc.file_url}:`, error);
+      return doc;
+    }
+  }
+
+  private async attachPresignedUrls(docs: DocumentRecord[]): Promise<DocumentRecord[]> {
+    return Promise.all(docs.map(doc => this.attachPresignedUrl(doc)));
+  }
 
   /**
    * 🟢 ເພີ່ມ Function ນີ້ເພື່ອແກ້ໄຂ Error 500
@@ -553,7 +573,7 @@ class DocumentService {
       await transaction.commit();
       logger.info(`Document saved successfully to MinIO: ${uploadedPath}`);
 
-      return document.get({ plain: true }) as DocumentRecord;
+      return await this.attachPresignedUrl(document.get({ plain: true }) as DocumentRecord);
 
     } catch (error) {
       await transaction.rollback();
@@ -685,7 +705,9 @@ class DocumentService {
         }
       }
 
-      return createdDocs.map(doc => doc.get({ plain: true })) as DocumentRecord[];
+      return await this.attachPresignedUrls(
+        createdDocs.map(doc => doc.get({ plain: true })) as DocumentRecord[]
+      );
 
     } catch (error) {
       // ยกเลิก Database Changes
@@ -731,7 +753,9 @@ class DocumentService {
    */
   async deleteAllCustomerDocuments(customer_id: number): Promise<boolean> {
     try {
-      const documents = await this.getCustomerDocuments(customer_id);
+      const documents = await db.customer_documents.findAll({
+        where: { customer_id }
+      });
 
       const fileUrls = documents.map(doc => doc.file_url);
       if (fileUrls.length > 0) {
@@ -762,10 +786,12 @@ class DocumentService {
         order: [['uploaded_at', 'DESC']]
       });
 
-      return documents.map(doc => ({
+      const plainDocs = documents.map(doc => ({
         ...doc.get({ plain: true }),
         doc_type: doc.doc_type! as DocumentType
       }));
+
+      return await this.attachPresignedUrls(plainDocs);
     } catch (error) {
       logger.error('Error getting customer documents:', error);
       throw error;
@@ -788,10 +814,12 @@ class DocumentService {
         order: [['uploaded_at', 'DESC']]
       });
 
-      return documents.map(doc => ({
+      const plainDocs = documents.map(doc => ({
         ...doc.get({ plain: true }),
         doc_type: doc.doc_type! as DocumentType
       }));
+
+      return await this.attachPresignedUrls(plainDocs);
     } catch (error) {
       logger.error('Error getting documents by type:', error);
       throw error;
@@ -847,7 +875,7 @@ class DocumentService {
         plainUpdated.doc_type = 'other';
       }
 
-      return plainUpdated;
+      return await this.attachPresignedUrl(plainUpdated);
     } catch (error) {
       logger.error('Error replacing document:', error);
       throw error;

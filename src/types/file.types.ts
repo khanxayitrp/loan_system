@@ -167,3 +167,19 @@ export const ALLOWED_EXTENSIONS = {
   IMAGES: ['.jpg', '.jpeg', '.png', '.webp'],
   DOCUMENTS: ['.jpg', '.jpeg', '.png', '.pdf']
 } as const;
+
+export type UploadCategory = keyof typeof FILE_UPLOAD_CONFIG;
+
+export interface PresignedUploadResult {
+  uploadUrl: string;
+  fileUrl: string;
+  fileName: string;
+  objectKey: string;
+  expiresIn: number;
+}
+
+export interface PresignedDownloadResult {
+  downloadUrl: string;
+  objectKey: string;
+  expiresIn: number;
+}

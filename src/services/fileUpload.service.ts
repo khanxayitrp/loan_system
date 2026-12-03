@@ -400,7 +400,8 @@
 
 // src/services/fileUpload.service.ts
 
-import { S3Client, PutObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import sharp from 'sharp'; // สำหรับ optimize รูปภาพ
@@ -409,7 +410,10 @@ import {
     FileValidationResult,
     UploadResult,
     FileUploadConfig,
-    FILE_UPLOAD_CONFIG
+    FILE_UPLOAD_CONFIG,
+    UploadCategory,
+    PresignedUploadResult,
+    PresignedDownloadResult
 } from '../types/file.types';
 import { logger } from '../utils/logger';
 import {
@@ -431,6 +435,31 @@ const endpointUrl = minioHost.startsWith('http')
 const s3Client = new S3Client({
     region: 'ap-southeast-1',
     endpoint: endpointUrl, // 🟢 ใช้ URL ที่เติม http:// แล้ว
+    forcePathStyle: true,
+    credentials: {
+        accessKeyId: process.env.MINIO_ACCESS_KEY || '',
+        secretAccessKey: process.env.MINIO_SECRET_KEY || '',
+    },
+});
+
+const publicBaseUrl = (process.env.MINIO_PUBLIC_URL || endpointUrl).replace(/\/$/, '');
+
+// แยก origin กับ path prefix (เช่น /storage) ออกจาก MINIO_PUBLIC_URL
+// เพราะ Reverse Proxy มักจะตัด /storage ออกก่อนส่งเข้า MinIO ดังนั้นต้อง sign ด้วย path จริง (/bucket/key)
+let presignOrigin = publicBaseUrl;
+let presignBasePath = '';
+try {
+    const parsedPublicUrl = new URL(publicBaseUrl);
+    presignOrigin = parsedPublicUrl.origin;
+    presignBasePath = parsedPublicUrl.pathname.replace(/\/$/, '');
+} catch {
+    // fallback ใช้ publicBaseUrl ตรงๆ
+}
+
+// ใช้ origin สาธารณะสำหรับ Presigned URL เพื่อให้ Signature ตรงกับ Host และ Path ที่ MinIO รับจริง
+const presignS3Client = new S3Client({
+    region: 'ap-southeast-1',
+    endpoint: presignOrigin,
     forcePathStyle: true,
     credentials: {
         accessKeyId: process.env.MINIO_ACCESS_KEY || '',
@@ -744,6 +773,161 @@ class FileUploadService {
             if (error.$metadata?.httpStatusCode === 404) return false;
             logger.error('Error checking file existence in MinIO:', error);
             return false;
+        }
+    }
+
+    /**
+     * เติม path prefix จาก MINIO_PUBLIC_URL (เช่น /storage) กลับเข้าไปใน Presigned URL
+     */
+    private applyPublicBasePath(signedUrl: string): string {
+        if (!presignBasePath) return signedUrl;
+        const parsed = new URL(signedUrl);
+        parsed.pathname = `${presignBasePath}${parsed.pathname}`;
+        return parsed.toString();
+    }
+
+    /**
+     * สกัดเอาเฉพาะ Object Key จาก URL หรือ Key ที่ส่งมา
+     */
+    private extractObjectKey(identifier: string): string {
+        const cleanIdentifier = identifier.split('?')[0].trim();
+        const baseUrl = `${publicBaseUrl}/${BUCKET_NAME}/`;
+        if (cleanIdentifier.startsWith(baseUrl)) {
+            return cleanIdentifier.slice(baseUrl.length);
+        }
+        const bucketSegment = `/${BUCKET_NAME}/`;
+        const idx = cleanIdentifier.indexOf(bucketSegment);
+        if (idx !== -1) {
+            return cleanIdentifier.slice(idx + bucketSegment.length);
+        }
+        return cleanIdentifier.replace(/^\/+/, '');
+    }
+
+    /**
+     * สร้าง Presigned URL สำหรับให้ Frontend อัปโหลดไฟล์ขึ้น MinIO โดยตรง (PUT)
+     */
+    async generatePresignedUploadUrl(options: {
+        fileName: string;
+        contentType: string;
+        category?: UploadCategory;
+        prefix?: string;
+        expiresIn?: number;
+    }): Promise<PresignedUploadResult> {
+        const {
+            fileName,
+            contentType,
+            category = 'DOCUMENTS',
+            prefix,
+            expiresIn = 300
+        } = options;
+
+        const config: FileUploadConfig | undefined = FILE_UPLOAD_CONFIG[category];
+        if (!config) {
+            throw new ValidationError(`Invalid upload category: ${category}`);
+        }
+
+        if (!fileName || !fileName.trim()) {
+            throw new ValidationError('fileName is required');
+        }
+
+        if (!contentType || !config.allowedMimeTypes.includes(contentType)) {
+            throw new ValidationError(`File type ${contentType} is not allowed for ${category}`);
+        }
+
+        const ext = path.extname(fileName).toLowerCase();
+        const allowedExts = config.allowedMimeTypes
+            .map(mime => this.getMimeExtension(mime))
+            .flat();
+
+        if (!ext || !allowedExts.includes(ext)) {
+            throw new ValidationError(`File extension ${ext || '(none)'} is not allowed for ${category}`);
+        }
+
+        const clampedExpiresIn = Math.min(Math.max(Math.floor(expiresIn), 60), 3600);
+        const uniqueFileName = this.generateFileName(fileName, prefix);
+        const folderPrefix = config.uploadDir.replace(/^uploads[\\/]/, '').replace(/\\/g, '/');
+        const objectKey = folderPrefix ? `${folderPrefix}/${uniqueFileName}` : uniqueFileName;
+
+        try {
+            const command = new PutObjectCommand({
+                Bucket: BUCKET_NAME,
+                Key: objectKey,
+                ContentType: contentType,
+            });
+
+            const rawUploadUrl = await getSignedUrl(presignS3Client, command, {
+                expiresIn: clampedExpiresIn,
+            });
+            const uploadUrl = this.applyPublicBasePath(rawUploadUrl);
+
+            const fileUrl = `${publicBaseUrl}/${BUCKET_NAME}/${objectKey}`;
+
+            logger.info(`Generated presigned upload URL for MinIO: ${objectKey}`, {
+                category,
+                contentType,
+                expiresIn: clampedExpiresIn,
+            });
+
+            return {
+                uploadUrl,
+                fileUrl,
+                fileName: uniqueFileName,
+                objectKey,
+                expiresIn: clampedExpiresIn,
+            };
+        } catch (error: any) {
+            logger.error('Error generating presigned upload URL:', {
+                errorMessage: error?.message,
+                objectKey,
+            });
+            throw new InternalServerError('ไม่สามารถสร้าง Presigned Upload URL ได้');
+        }
+    }
+
+    /**
+     * สร้าง Presigned URL สำหรับให้ Frontend ดาวน์โหลดหรือดูไฟล์จาก MinIO ชั่วคราว (GET)
+     */
+    async generatePresignedDownloadUrl(
+        identifier: string,
+        expiresIn = 300
+    ): Promise<PresignedDownloadResult> {
+        if (!identifier || !identifier.trim()) {
+            throw new ValidationError('key or fileUrl is required');
+        }
+
+        const objectKey = this.extractObjectKey(identifier);
+        if (!objectKey) {
+            throw new ValidationError('Invalid object key or fileUrl');
+        }
+
+        const clampedExpiresIn = Math.min(Math.max(Math.floor(expiresIn), 60), 3600);
+
+        try {
+            const command = new GetObjectCommand({
+                Bucket: BUCKET_NAME,
+                Key: objectKey,
+            });
+
+            const rawDownloadUrl = await getSignedUrl(presignS3Client, command, {
+                expiresIn: clampedExpiresIn,
+            });
+            const downloadUrl = this.applyPublicBasePath(rawDownloadUrl);
+
+            logger.info(`Generated presigned download URL for MinIO: ${objectKey}`, {
+                expiresIn: clampedExpiresIn,
+            });
+
+            return {
+                downloadUrl,
+                objectKey,
+                expiresIn: clampedExpiresIn,
+            };
+        } catch (error: any) {
+            logger.error('Error generating presigned download URL:', {
+                errorMessage: error?.message,
+                objectKey,
+            });
+            throw new InternalServerError('ไม่สามารถสร้าง Presigned Download URL ได้');
         }
     }
 
